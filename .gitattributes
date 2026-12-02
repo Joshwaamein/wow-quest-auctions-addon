@@ -1,0 +1,2 @@
+# Line endings stay LF on every system and are not converted on checkout.
+* text=auto eol=lf

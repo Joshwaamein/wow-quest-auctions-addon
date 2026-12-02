@@ -1,0 +1,13 @@
+# Conflict copies left behind by file-sync tools.
+*conflicted copy*
+
+# Release zips built from the source.
+dist/
+
+# Editor and operating system files.
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
