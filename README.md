@@ -48,27 +48,34 @@ folder and restart the game.
   ```
 
   An item with no price on record reads "not seen on the auction house". The
-  list is redrawn while the window is open, when your quest log changes and
-  when Auctionator takes in new prices.
+  list is redrawn while the window is open, a moment after your quest log
+  changes, when the game finishes loading an item, and when Auctionator takes
+  in new prices.
 - The window's "Search auction house" button, or `/qa search`, looks those
   items up in Auctionator's Shopping tab. The auction house must be open.
-  This is the way to see what is for sale now.
+  This is the way to see what is for sale now. When a search cannot run, a
+  line in chat says why.
 - `/qa list` puts the same list in chat.
 - When you accept a quest, one line is printed for each of its items that has
-  a price on record. The window's Announce button, or `/qa announce`, switches
-  that off and on again. The choice is kept in `QuestAuctionsDB`.
+  a price on record. It can come up to about three seconds after you accept,
+  while the game loads the quest and its items. The window's Announce button,
+  or `/qa announce`, switches that off and on again. The choice is kept in
+  `QuestAuctionsDB`.
 
 ## How it decides
 
 - The quests come from the game's quest log.
 - The items a quest asks for come from QuestieDB's item objectives. Items a
   quest needs that are not objectives are not looked at.
-- How many are still needed comes from the quest log's own item objectives,
-  matched to QuestieDB's by position. When the two lists differ in length the
-  count is left out.
+- How many are still needed comes from the quest log's own item objectives.
+  Each is matched to QuestieDB's item by the item's name in the objective's
+  text, and by position where names cannot decide.
+- A quest whose item objectives the game has not loaded yet, or that differ in
+  number from QuestieDB's, is left out until they agree.
 - An objective the quest log marks finished is left out.
 - An item that binds when picked up, or is a quest item, cannot be sold at the
-  auction house and is left out.
+  auction house and is left out. An item the game has not loaded yet is left
+  out until it has, because whether it binds is not known.
 - The price and its age come from Auctionator
   (`GetAuctionPriceByItemID`, `GetAuctionAgeByItemID`).
 
@@ -81,13 +88,15 @@ folder and restart the game.
   use `/qa search`.
 - Auctionator's record has no count of how many were for sale, so the addon
   cannot say whether there are enough.
-- Matching the quest log to QuestieDB by position assumes both list a quest's
-  item objectives in the same order. That has not been checked in the game.
-- A quest QuestieDB does not know is skipped.
-- An item the game has not loaded yet is listed without the binding check,
-  named from QuestieDB.
+- Matching the quest log to QuestieDB falls back to position when an
+  objective's text does not name its item. That assumes both list a quest's
+  item objectives in the same order, which has not been checked in the game.
+- A quest QuestieDB does not know is skipped. So is one whose item objectives
+  never agree in number with QuestieDB's.
 - `/qa search` searches by item name. Two items with the same name are
-  searched once.
+  searched once. A name wrapped in double quotes, or holding `;` or `^`, is
+  left out of the search, because Auctionator reads those as its own search
+  syntax.
 - The addon's own text is in English only.
 
 ## Tests
@@ -99,7 +108,7 @@ docker build -t quest-auctions-tests tests
 docker run --rm -v "<this folder>:/src:ro" quest-auctions-tests
 ```
 
-That runs `luacheck` and then 60 checks. Without Docker, from this folder:
+That runs `luacheck` and then 152 checks. Without Docker, from this folder:
 `luacheck . && lua5.1 tests/run.lua`.
 
 ## Libraries
