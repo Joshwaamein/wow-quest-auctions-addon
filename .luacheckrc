@@ -3,10 +3,19 @@ std = "lua51"
 -- Other people's libraries, kept as they were published.
 exclude_files = { "QuestAuctions/Libs" }
 
+-- The parts of the game and of Auctionator the addon uses. Each is listed
+-- by name, so a misspelt one is reported and not left to fail in the game.
 files["QuestAuctions"] = {
   read_globals = {
-    "Auctionator", "AuctionFrame", "AuctionHouseFrame", "C_Item", "C_QuestLog", "C_Timer", "CreateFrame", "Enum",
-    "LibQuestieDB", "geterrorhandler", "issecrettable", "issecretvalue",
+    Auctionator = { fields = { API = { fields = { v1 = { fields = {
+      "GetAuctionAgeByItemID", "GetAuctionPriceByItemID", "MultiSearchExact", "RegisterForDBUpdate",
+    } } } } } },
+    C_Item = { fields = { "GetItemInfo", "GetItemNameByID", "RequestLoadItemDataByID" } },
+    C_QuestLog = { fields = { "GetInfo", "GetNumQuestLogEntries", "GetQuestObjectives" } },
+    C_Timer = { fields = { "After" } },
+    Enum = { fields = { ItemBind = { fields = { "OnAcquire", "Quest" } } } },
+    LibQuestieDB = { fields = { Item = { fields = { "Get" } }, Quest = { fields = { "Get" } } } },
+    "AuctionFrame", "AuctionHouseFrame", "CreateFrame", "geterrorhandler", "issecrettable", "issecretvalue",
     "FauxScrollFrame_GetOffset", "FauxScrollFrame_OnVerticalScroll", "FauxScrollFrame_SetOffset",
     "FauxScrollFrame_Update", "LibStub", "UIParent", "UISpecialFrames",
   },
@@ -16,12 +25,14 @@ files["QuestAuctions"] = {
   },
 }
 
--- The tests stand in for the game client, so they define its API.
+-- The tests stand in for the game client, so they define its API. They
+-- also replace type, to see what the addon asks of a hidden value.
 files["tests"] = {
   globals = {
     "Auctionator", "AuctionFrame", "AuctionHouseFrame", "C_Item", "C_QuestLog", "C_Timer", "CreateFrame", "Enum",
     "LibQuestieDB", "QuestAuctionsDB", "SlashCmdList", "geterrorhandler", "issecrettable", "issecretvalue", "print",
     "FauxScrollFrame_GetOffset", "FauxScrollFrame_OnVerticalScroll", "FauxScrollFrame_SetOffset",
-    "FauxScrollFrame_Update", "LibStub", "QuestAuctions_OnAddonCompartmentClick", "UIParent", "UISpecialFrames",
+    "FauxScrollFrame_Update", "LibStub", "QuestAuctions_OnAddonCompartmentClick", "SLASH_QUESTAUCTIONS1",
+    "SLASH_QUESTAUCTIONS2", "UIParent", "UISpecialFrames", "type",
   },
 }
