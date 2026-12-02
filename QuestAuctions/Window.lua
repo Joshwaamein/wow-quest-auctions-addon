@@ -8,9 +8,11 @@ local NAME = ns.NAME
 local ROWS, ROW_HEIGHT = 18, 16
 local WIDTH, HEIGHT = 520, 380
 local ICON = "Interface\\Icons\\INV_Misc_Note_01"
+local REFRESH_WAIT = 0.2 -- Seconds, for a run of quest log changes to end.
 
 local window, scroll, announce
 local rows, lines = {}, {}
+local outOfDate = false
 
 local function ShowRows()
   local offset = FauxScrollFrame_GetOffset(scroll)
@@ -105,19 +107,37 @@ local function RefreshIfOpen()
   end
 end
 
-ns.On("QUEST_LOG_UPDATE", RefreshIfOpen)
+-- The quest log says it has changed many times in a moment. The list is
+-- marked out of date and drawn once, a little later, for all of them. A
+-- window that is closed needs nothing: opening it fills it in.
+local function RefreshSoon()
+  if outOfDate or not (window and window:IsShown()) then
+    return
+  end
+  outOfDate = true
+  C_Timer.After(REFRESH_WAIT, function()
+    outOfDate = false
+    ns.Guarded(RefreshIfOpen)
+  end)
+end
+
+ns.On("QUEST_LOG_UPDATE", RefreshSoon)
+
+-- The game's answer for an item it was asked to load. It sends this for
+-- every item anything loads, so only the ones asked for here are acted on.
+ns.On("ITEM_DATA_LOAD_RESULT", function(itemID, loaded)
+  if loaded and ns.AskedToLoad(itemID) then
+    RefreshSoon()
+  end
+end)
 
 -- A button on the minimap, made the way the other addons make theirs. Where
 -- it has been dragged to is kept with the addon's choices.
 ns.On("PLAYER_LOGIN", function()
-  ns.OnPrices(RefreshIfOpen)
   local broker = LibStub and LibStub("LibDataBroker-1.1", true)
   local icons = LibStub and LibStub("LibDBIcon-1.0", true)
   if not broker or not icons or icons:IsRegistered(NAME) then
     return
-  end
-  if type(QuestAuctionsDB.minimap) ~= "table" then
-    QuestAuctionsDB.minimap = {}
   end
   local launcher = broker:NewDataObject(NAME, {
     type = "launcher",
@@ -131,7 +151,20 @@ ns.On("PLAYER_LOGIN", function()
       tooltip:AddLine("Click to see which quest items the auction house has had.", 1, 1, 1)
     end,
   })
+  -- The broker gives nothing when another addon already uses the name.
+  if not launcher then
+    return
+  end
+  if type(QuestAuctionsDB.minimap) ~= "table" then
+    QuestAuctionsDB.minimap = {}
+  end
   icons:Register(NAME, launcher, QuestAuctionsDB.minimap)
+end)
+
+-- Listened for apart from the minimap button, and after it, so that a
+-- failure in Auctionator cannot leave the button out.
+ns.On("PLAYER_LOGIN", function()
+  ns.OnPrices(RefreshIfOpen)
 end)
 
 -- Named in the .toc file, which puts the addon in the game's list of addons

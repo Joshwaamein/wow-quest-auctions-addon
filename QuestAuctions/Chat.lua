@@ -6,7 +6,9 @@
 local _, ns = ...
 
 local PREFIX = "QuestAuctions: "
-local ACCEPT_WAIT = 1 -- Seconds, for the quest log to hold the new quest.
+-- The quest log takes a moment to hold a new quest: seconds between looks,
+-- and how many more looks follow the first.
+local ACCEPT_STEP, ACCEPT_RETRIES = 0.5, 5
 
 -- One item in words: how many are needed, and what was seen.
 function ns.Describe(need)
@@ -56,8 +58,11 @@ function ns.SearchAll()
   end
   if #names == 0 then
     print(PREFIX .. ns.NOTHING)
-  elseif not ns.Search(names) then
-    print(PREFIX .. "open the auction house first, then search again.")
+    return
+  end
+  local ran, why = ns.Search(names)
+  if not ran then
+    print(PREFIX .. why)
   end
 end
 
@@ -77,6 +82,30 @@ SlashCmdList.QUESTAUCTIONS = function(message)
   end
 end
 
+local Announce
+
+local function AnnounceLater(questID, retries)
+  C_Timer.After(ACCEPT_STEP, function()
+    ns.Guarded(Announce, questID, retries)
+  end)
+end
+
+-- Says which of a quest's items have been seen. While the quest log or the
+-- game's item data is not ready it looks again a little later. After the
+-- last look it says what it can, so a quest is announced once.
+function Announce(questID, retries)
+  local needs, ready = ns.QuestNeeds(questID)
+  if not ready and retries > 0 then
+    AnnounceLater(questID, retries - 1)
+    return
+  end
+  for _, need in ipairs(needs) do
+    if need.price then
+      print(PREFIX .. ns.Describe(need))
+    end
+  end
+end
+
 -- Some clients send the quest's place in the log before its number, and
 -- Forever sends the number alone, so the number is the last one given.
 ns.On("QUEST_ACCEPTED", function(first, second)
@@ -84,13 +113,5 @@ ns.On("QUEST_ACCEPTED", function(first, second)
   if type(questID) ~= "number" or not ns.Option("announce") then
     return
   end
-  C_Timer.After(ACCEPT_WAIT, function()
-    ns.Guarded(function()
-      for _, need in ipairs(ns.QuestNeeds(questID)) do
-        if need.price then
-          print(PREFIX .. ns.Describe(need))
-        end
-      end
-    end)
-  end)
+  AnnounceLater(questID, ACCEPT_RETRIES)
 end)

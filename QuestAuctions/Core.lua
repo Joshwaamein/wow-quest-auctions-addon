@@ -7,11 +7,18 @@ local addonName, ns = ...
 ns.NAME = addonName
 
 local handlers = {}
+local frame = CreateFrame("Frame")
+local loaded = false
 
 -- Calls handler with the event's arguments each time the game fires event.
 function ns.On(event, handler)
   handlers[event] = handlers[event] or {}
   table.insert(handlers[event], handler)
+  if loaded then
+    -- Asked for after the addon has loaded, the event is listened for at once.
+    -- The game raises an error for an event it does not have.
+    ns.Guarded(frame.RegisterEvent, frame, event)
+  end
 end
 
 -- Choices kept between sessions. One never set starts switched on.
@@ -40,11 +47,10 @@ function ns.Guarded(fn, ...)
   end
 end
 
-local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(self, event, ...)
   if event ~= "ADDON_LOADED" then
-    for _, handler in ipairs(handlers[event]) do
+    for _, handler in ipairs(handlers[event] or {}) do
       ns.Guarded(handler, ...)
     end
   elseif ... == addonName then
@@ -56,6 +62,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
       QuestAuctionsDB.options = {}
     end
     self:UnregisterEvent("ADDON_LOADED")
+    loaded = true
     for name in pairs(handlers) do
       -- The game raises an error for an event it does not have.
       ns.Guarded(self.RegisterEvent, self, name)

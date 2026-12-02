@@ -45,13 +45,40 @@ function ns.Ago(days)
   return ("%d days ago"):format(days)
 end
 
+local function OnShow(frame)
+  return frame ~= nil and frame:IsShown()
+end
+
+-- Auctionator refuses a name wrapped in double quotes, and reads ; and ^ as
+-- part of its own search wording, not as part of a name.
+local function CanBeSearched(name)
+  return not name:find('^%s*".*"%s*$') and not name:find("[;^]")
+end
+
 -- Searches the auction house for the named items, in Auctionator's Shopping
--- tab. False when the auction house is not open.
+-- tab. True when the search ran. Otherwise false, and why in words. The
+-- game has one auction house window or the other, depending on the client.
 function ns.Search(names)
   local api = Api()
-  if not api or not AuctionHouseFrame or not AuctionHouseFrame:IsShown() then
-    return false
+  if not api then
+    return false, "Auctionator's search is not there."
   end
-  api.MultiSearchExact(ns.NAME, names)
+  if not OnShow(AuctionHouseFrame) and not OnShow(AuctionFrame) then
+    return false, "open the auction house first, then search again."
+  end
+  local accepted = {}
+  for _, name in ipairs(names) do
+    if CanBeSearched(name) then
+      table.insert(accepted, name)
+    end
+  end
+  if #accepted == 0 then
+    return false, "none of the item names can be searched for."
+  end
+  -- Auctionator raises an error for anything else it will not search.
+  local ok, problem = pcall(api.MultiSearchExact, ns.NAME, accepted)
+  if not ok then
+    return false, "Auctionator could not search: " .. tostring(problem)
+  end
   return true
 end

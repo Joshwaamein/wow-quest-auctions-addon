@@ -4,7 +4,7 @@
 local ADDON = "QuestAuctions"
 
 local printed, ns, frames, timers, reported
-local log, progress, asked, items, prices, ages, searched, priceListeners
+local log, progress, asked, items, prices, ages, searched, priceListeners, requested, lookups
 local failures = 0
 
 print = function(text) table.insert(printed, text) end
@@ -85,19 +85,23 @@ end
 -- The game's error handler. What it is given is kept for the checks to read.
 function geterrorhandler() return function(problem) table.insert(reported, problem) end end
 
--- Calls asked for after a delay run when the checks let the time pass.
-C_Timer = { After = function(_, fn) table.insert(timers, fn) end }
+-- Calls asked for after a delay run when the checks let the time pass. The
+-- delay asked for is kept for the checks to read.
+C_Timer = { After = function(delay, fn) table.insert(timers, { delay = delay, fn = fn }) end }
 local function pass_time()
   local due = timers
   timers = {}
-  for _, fn in ipairs(due) do
-    fn()
+  for _, timer in ipairs(due) do
+    timer.fn()
   end
 end
 
--- The quest log. SECRET stands for a value the game will not let an addon read.
+-- The quest log. SECRET stands for a value the game will not let an addon
+-- read, and SECRET_TABLE for a table it will not let an addon look inside.
 local SECRET = {}
+local SECRET_TABLE = setmetatable({}, { __index = function() error("a hidden table was looked inside") end })
 function issecretvalue(value) return value == SECRET end
+function issecrettable(value) return value == SECRET_TABLE end
 C_QuestLog = {
   GetNumQuestLogEntries = function() return #log end,
   GetInfo = function(index) return log[index] end,
@@ -105,11 +109,13 @@ C_QuestLog = {
 }
 
 -- QuestieDB. A quest it knows always gives a table of objectives, with the
--- item objectives third. One it does not know gives nothing.
+-- item objectives third. One it does not know gives nothing. How often each
+-- quest is asked for is counted.
 LibQuestieDB = {
   Quest = {
     Get = function(questID, key)
       assert(key == "objectives")
+      lookups[questID] = (lookups[questID] or 0) + 1
       return asked[questID]
     end,
   },
@@ -135,13 +141,17 @@ C_Item = {
     local item = items[itemID]
     return item and item.loaded and item.name or nil
   end,
+  -- The game answers later, with ITEM_DATA_LOAD_RESULT. The checks send it.
+  RequestLoadItemDataByID = function(itemID) table.insert(requested, itemID) end,
 }
 
 -- Auctionator. Like the real calls, these reject a missing addon name or an
--- item number that is not a number.
+-- item number that is not a number. The search also rejects what the real
+-- one does: a name in double quotes or holding ;^, and no auction house open.
 local function called_properly(callerID, itemID)
   assert(type(callerID) == "string" and callerID ~= "" and type(itemID) == "number")
 end
+local function on_show(frame) return frame ~= nil and frame:IsShown() end
 local auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(callerID, itemID)
     called_properly(callerID, itemID)
@@ -153,6 +163,11 @@ local auctionator = { API = { v1 = {
   end,
   MultiSearchExact = function(callerID, names)
     called_properly(callerID, 0)
+    for _, name in ipairs(names) do
+      assert(type(name) == "string" and not name:match('^%s*".*"%s*$') and not name:match(";^"),
+        "Search term contains ; or ^ or is wrapped in \"")
+    end
+    assert(on_show(AuctionHouseFrame) or on_show(AuctionFrame), "Auction house is not open")
     searched = names
   end,
   RegisterForDBUpdate = function(callerID, fn)
@@ -173,7 +188,8 @@ local function load_addon(saved)
   printed, ns, frames, timers, reported = {}, {}, {}, {}, {}
   log, progress, asked, items, prices, ages, searched = {}, {}, {}, {}, {}, {}, nil
   named, priceListeners, UISpecialFrames = {}, {}, {}
-  Auctionator, AuctionHouseFrame = auctionator, nil
+  requested, lookups = {}, {}
+  Auctionator, AuctionHouseFrame, AuctionFrame = auctionator, nil, nil
   local supplied = libraries
   LibStub = supplied and function(name) return supplied[name] end or nil
   for line in io.lines(ADDON .. "/" .. ADDON .. ".toc") do
@@ -277,17 +293,66 @@ check("without Auctionator's prices an item counts as not seen", ns.Needs()[1].n
 
 -- What the game or QuestieDB cannot say
 scene(nil)
+items[900].loaded = false
+check("an item the game has not loaded is left out, as it may be one that cannot be sold",
+  #ns.Needs() == 1 and ns.Needs()[1].questID == 101)
+scene(nil)
 items[2592].loaded = false
-check("an item the game has not loaded is still listed, named by QuestieDB",
-  ns.Needs()[1].needs[1].name == "Wool Cloth (database)")
-items[2592].dbName = nil
-check("with no name anywhere the item's number is given", ns.Needs()[1].needs[1].name == "item 2592")
+local unloaded, unloadedReady = ns.QuestNeeds(101)
+check("the quest is then not ready, and the game is asked to load the item",
+  #unloaded == 0 and unloadedReady == false and #requested == 1 and requested[1] == 2592)
+ns.QuestNeeds(101)
+check("the game is asked for an item only once", #requested == 1)
 
 scene(nil)
 table.remove(progress[101])
-local unmatched = ns.Needs()[1].needs
-check("when the quest log and QuestieDB list different numbers of items, no count is given",
-  #unmatched == 2 and unmatched[1].wanted == nil and ns.Describe(unmatched[1]):find("^Wool Cloth: ") ~= nil)
+local unmatched, unmatchedReady = ns.QuestNeeds(101)
+check("when the quest log and QuestieDB list different numbers of items, nothing is listed for the quest",
+  #unmatched == 0 and unmatchedReady == false)
+scene(nil)
+progress[101] = nil
+check("a quest whose rows the quest log does not have yet is not listed", #ns.Needs() == 0)
+progress[101] = { { type = "item", numRequired = 10, numFulfilled = 4, finished = false }, { finished = true } }
+check("nor is one with a row that has no type yet", #ns.Needs() == 0)
+progress[101][2].type = "item"
+local late, lateReady = ns.QuestNeeds(101)
+check("it is listed once its rows are complete", #late == 1 and late[1].wanted == 6 and lateReady == true)
+table.insert(progress[101], 1, { text = "", finished = false })
+late, lateReady = ns.QuestNeeds(101)
+check("a row with no text and no type, which some quests keep for good, is passed over",
+  #late == 1 and late[1].wanted == 6 and lateReady == true)
+
+-- The quest log's rows in another order than QuestieDB's
+scene(nil)
+progress[101] = {
+  { type = "item", text = "Linen Cloth: 5/5", numRequired = 5, numFulfilled = 5, finished = true },
+  { type = "item", text = "Wool Cloth: 4/10", numRequired = 10, numFulfilled = 4, finished = false },
+}
+local byName = ns.QuestNeeds(101)
+check("a row is matched to the item its text names, whatever the order",
+  #byName == 1 and byName[1].itemID == 2592 and byName[1].wanted == 6)
+items[2589].name = "Heavy Wool Cloth"
+progress[101][1].text, progress[101][1].finished = "Heavy Wool Cloth: 5/5", true
+byName = ns.QuestNeeds(101)
+check("an item named in two rows takes the row no other item claims",
+  #byName == 1 and byName[1].itemID == 2592 and byName[1].wanted == 6)
+
+-- Tables the game will not let an addon look inside
+scene(nil)
+log[2], log[5] = SECRET_TABLE, SECRET_TABLE
+local entryOk, entryQuests = pcall(ns.Needs)
+check("a quest log entry that cannot be looked inside is skipped", entryOk and #entryQuests == 0)
+scene(nil)
+progress[101][2] = SECRET_TABLE
+local rowOk, rowNeeds = pcall(ns.QuestNeeds, 101)
+check("a row that cannot be looked inside leaves the count out",
+  rowOk and #rowNeeds == 2 and rowNeeds[1].wanted == nil)
+scene(nil)
+local hiddenValue, hiddenTable = issecretvalue, issecrettable
+issecretvalue, issecrettable = nil, nil
+local plainOk, plainQuests = pcall(ns.Needs)
+issecretvalue, issecrettable = hiddenValue, hiddenTable
+check("a client with no hidden values is read as it is", plainOk and #plainQuests == 1)
 
 scene(nil)
 progress[101][2].numFulfilled = SECRET
@@ -314,6 +379,45 @@ check("/qa search with the auction house closed asks for it to be opened",
 AuctionHouseFrame = { IsShown = function() return true end }
 SlashCmdList.QUESTAUCTIONS(" Search ")
 check("/qa search hands Auctionator each item's name once", #searched == 1 and searched[1] == "Wool Cloth")
+
+-- The older auction house window, which some clients have in place of the newer
+scene(nil)
+AuctionFrame = { IsShown = function() return true end }
+SlashCmdList.QUESTAUCTIONS("search")
+check("the older auction house window counts as open", searched ~= nil and searched[1] == "Wool Cloth")
+AuctionFrame, searched = { IsShown = function() return false end }, nil
+SlashCmdList.QUESTAUCTIONS("search")
+check("an auction house window that is not on show does not", searched == nil and said("open the auction house first"))
+
+-- Names Auctionator will not search for, and a search it refuses
+scene(nil)
+AuctionHouseFrame = { IsShown = function() return true end }
+table.insert(log, { questID = 106, title = "Odd Names" })
+asked[106] = { nil, nil, { { 777, nil, 0 }, { 778, nil, 0 }, { 779, nil, 0 } } }
+progress[106] = {
+  { type = "item", numRequired = 1, numFulfilled = 0, finished = false },
+  { type = "item", numRequired = 1, numFulfilled = 0, finished = false },
+  { type = "item", numRequired = 1, numFulfilled = 0, finished = false },
+}
+items[777] = { name = '"Quoted"', loaded = true, bind = Enum.ItemBind.None }
+items[778] = { name = "Semi;^Colon", loaded = true, bind = Enum.ItemBind.None }
+items[779] = { name = "Hat^", loaded = true, bind = Enum.ItemBind.None }
+local searchOk = pcall(SlashCmdList.QUESTAUCTIONS, "search")
+check("names Auctionator rejects are left out and the rest are searched",
+  searchOk and searched ~= nil and #searched == 1 and searched[1] == "Wool Cloth" and #printed == 0)
+log, searched = { log[6] }, nil
+searchOk = pcall(SlashCmdList.QUESTAUCTIONS, "search")
+check("when it would reject every name, one line says no search ran",
+  searchOk and searched == nil and #printed == 1 and said("none of the item names can be searched for"))
+scene(nil)
+AuctionHouseFrame = { IsShown = function() return true end }
+local realSearch = auctionator.API.v1.MultiSearchExact
+auctionator.API.v1.MultiSearchExact = function() error("Details: the Shopping tab is missing") end
+searchOk = pcall(SlashCmdList.QUESTAUCTIONS, "search")
+auctionator.API.v1.MultiSearchExact = realSearch
+check("a search Auctionator fails is said in one line and raises nothing",
+  searchOk and #printed == 1 and said("Auctionator could not search") and said("the Shopping tab is missing")
+    and #reported == 0)
 
 -- Accepting a quest
 scene(nil)
@@ -343,6 +447,47 @@ pass_time()
 check("the choice is kept at the next load", #printed == 0)
 check("nothing failed", #reported == 0)
 
+-- A quest the log does not hold yet when it is accepted
+scene(nil)
+local rows101 = progress[101]
+progress[101] = nil
+fire("QUEST_ACCEPTED", 101)
+check("the first look comes half a second after the quest is accepted", #timers == 1 and timers[1].delay == 0.5)
+pass_time()
+pass_time()
+check("while the quest log has no rows for it nothing is said, and another look is due in half a second",
+  #printed == 0 and #timers == 1 and timers[1].delay == 0.5)
+progress[101] = rows101
+pass_time()
+check("once the rows are there the item is announced, and no more looks follow",
+  #printed == 1 and said("6x Wool Cloth: seen at 0g 3s 50c each, today") and #timers == 0)
+scene(nil)
+items[2592].loaded = false
+fire("QUEST_ACCEPTED", 101)
+pass_time()
+items[2592].loaded = true
+pass_time()
+check("an item the game had not loaded is announced once it has", #printed == 1 and #timers == 0)
+scene(nil)
+progress[101] = nil
+fire("QUEST_ACCEPTED", 101)
+local looks = 0
+while #timers > 0 and looks < 20 do
+  pass_time()
+  looks = looks + 1
+end
+check("a quest that never gets its rows is looked at six times and then left", looks == 6 and #printed == 0)
+check("nothing failed while waiting for the quest log", #reported == 0)
+
+-- Listening for an event after the addon has loaded
+scene(nil)
+local heard
+ns.On("BAG_UPDATE", function(bag) heard = bag end)
+fire("BAG_UPDATE", 3)
+check("an event asked for after the addon has loaded is listened for", heard == 3)
+local unknownOk = pcall(frames[1].scripts.OnEvent, frames[1], "NOBODY_ASKED_FOR_THIS")
+check("an event nothing listens for is ignored", unknownOk and #reported == 0)
+
 -- The window
 local function button(text)
   for _, made in ipairs(frames) do
@@ -365,7 +510,16 @@ check("the window lists the quest in gold and its item under it",
     and row(3) == "")
 prices[2592] = 400
 fire("QUEST_LOG_UPDATE")
+fire("QUEST_LOG_UPDATE")
+fire("QUEST_LOG_UPDATE")
+check("a run of quest log changes asks for one redraw, a fifth of a second later, and draws nothing yet",
+  #timers == 1 and timers[1].delay == 0.2 and row(2):find("0g 3s 50c", 1, true) ~= nil)
+pass_time()
 check("the list is redrawn when the quest log changes", row(2):find("0g 4s 0c", 1, true) ~= nil)
+fire("QUEST_LOG_UPDATE")
+pass_time()
+check("a later change is redrawn too, and QuestieDB is asked about a quest once",
+  #timers == 0 and lookups[101] == 1)
 prices[2592] = 500
 priceListeners[1]()
 check("and when Auctionator takes in new prices", #priceListeners == 1 and row(2):find("0g 5s 0c", 1, true) ~= nil)
@@ -384,6 +538,7 @@ SlashCmdList.QUESTAUCTIONS("")
 check("/qa again closes the window", not window.shown)
 prices[2592] = 600
 fire("QUEST_LOG_UPDATE")
+pass_time()
 check("a closed window is not redrawn", row(2):find("0g 5s 0c", 1, true) ~= nil)
 QuestAuctions_OnAddonCompartmentClick()
 check("the game's list of addons opens it, up to date", window.shown and row(2):find("0g 6s 0c", 1, true) ~= nil)
@@ -396,6 +551,7 @@ for index = 1, 25 do
   progress[200 + index] = { { type = "item", numRequired = 1, numFulfilled = 0, finished = false } }
 end
 fire("QUEST_LOG_UPDATE")
+pass_time()
 local scroll
 for _, made in ipairs(frames) do
   scroll = made.kind == "ScrollFrame" and made or scroll
@@ -408,22 +564,59 @@ window:Show()
 check("opening the window again starts at the top", row(1) == "|cffffd100Quest 1|r")
 log = {}
 fire("QUEST_LOG_UPDATE")
+pass_time()
 check("with nothing to buy the window says so", row(1) == ns.NOTHING and row(2) == "")
 check("nothing failed in the window", #reported == 0)
+
+-- An item the game loads while the window is open
+scene(nil)
+items[2592].loaded = false
+SlashCmdList.QUESTAUCTIONS("")
+check("an item the game has not loaded is not in the window", row(1) == ns.NOTHING)
+items[2592].loaded = true
+fire("ITEM_DATA_LOAD_RESULT", 55, true)
+check("another addon's item being loaded asks for no redraw", #timers == 0)
+fire("ITEM_DATA_LOAD_RESULT", 2592, true)
+pass_time()
+check("when the game has loaded the item the window lists it",
+  row(1) == "|cffffd100Wool Would Be Great|r" and row(2):find("6x Wool Cloth", 1, true) ~= nil and #reported == 0)
 
 -- The minimap button. The stand-ins keep what the addon hands the libraries.
 -- They are not the libraries.
 do
   local icon, made = nil, 0
+  -- Like the real ones: the broker gives nothing for a name already in use,
+  -- and the icon library refuses an object with no icon.
+  local taken = false
   libraries = {
-    ["LibDataBroker-1.1"] = { NewDataObject = function(_, _, object) return object end },
+    ["LibDataBroker-1.1"] = {
+      NewDataObject = function(_, _, object)
+        if not taken then
+          return object
+        end
+      end,
+    },
     ["LibDBIcon-1.0"] = {
       IsRegistered = function() return icon ~= nil end,
       Register = function(_, name, object, db)
+        assert(object.icon, "Can't register LDB objects without icons set!")
         icon, made = { name = name, object = object, db = db }, made + 1
       end,
     },
   }
+  taken = true
+  scene(nil)
+  fire("PLAYER_LOGIN")
+  check("when another addon has the button's name, none is made and nothing fails",
+    made == 0 and #reported == 0 and QuestAuctionsDB.minimap == nil)
+  taken = false
+  local realListen = auctionator.API.v1.RegisterForDBUpdate
+  auctionator.API.v1.RegisterForDBUpdate = function() error("Auctionator is not ready") end
+  scene(nil)
+  fire("PLAYER_LOGIN")
+  auctionator.API.v1.RegisterForDBUpdate = realListen
+  check("a failure in Auctionator does not leave the minimap button out", made == 1 and #reported == 1)
+  icon, made = nil, 0
   scene({ options = {}, minimap = "not a table" })
   fire("PLAYER_LOGIN")
   icon = icon or { object = { OnClick = function() end, OnTooltipShow = function() end } }
