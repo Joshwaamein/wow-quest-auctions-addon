@@ -23,15 +23,22 @@ local function ShowRows()
   FauxScrollFrame_Update(scroll, #lines, ROWS, ROW_HEIGHT)
 end
 
--- Fills the window in from the quest log as it stands now. A quest's title
--- is in gold, and its items sit under it, set in from the left.
+-- One line as the window shows it. A quest's title is in gold, and its
+-- items sit under it, set in from the left. A note is left as it is.
+local function Shown(line)
+  if line.title then
+    return ("|cffffd100%s|r"):format(line.text)
+  elseif line.note then
+    return line.text
+  end
+  return "    " .. line.text
+end
+
+-- Fills the window in from the quest log as it stands now.
 local function Refresh()
   lines = {}
   for _, line in ipairs(ns.Lines()) do
-    table.insert(lines, line.title and ("|cffffd100%s|r"):format(line.text) or ("    " .. line.text))
-  end
-  if #lines == 0 then
-    lines[1] = ns.NOTHING
+    table.insert(lines, Shown(line))
   end
   announce:SetText(ns.Option("announce") and "Announce: on" or "Announce: off")
   ShowRows()

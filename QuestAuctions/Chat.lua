@@ -20,35 +20,42 @@ function ns.Describe(need)
 end
 
 ns.NOTHING = "No quest in your log asks for an item that can be bought."
+ns.LOADING = "Some quests or items are still loading and will appear shortly."
 
 -- The list as lines of text, for chat and for the window: a line for each
--- quest's title, then one for each of its items.
+-- quest's title, then one for each of its items. A note comes first while
+-- anything is still loading, since the list may then be short. An empty
+-- list is one note, and says nothing to buy only when nothing is loading.
 function ns.Lines()
   local lines = {}
-  for _, quest in ipairs(ns.Needs()) do
+  local quests, whole = ns.Needs()
+  if not whole then
+    table.insert(lines, { text = ns.LOADING, note = true })
+  end
+  for _, quest in ipairs(quests) do
     table.insert(lines, { text = quest.title, title = true })
     for _, need in ipairs(quest.needs) do
       table.insert(lines, { text = ns.Describe(need) })
     end
   end
+  if #lines == 0 then
+    table.insert(lines, { text = ns.NOTHING, note = true })
+  end
   return lines
 end
 
 local function List()
-  local lines = ns.Lines()
-  if #lines == 0 then
-    print(PREFIX .. ns.NOTHING)
-    return
-  end
-  for _, line in ipairs(lines) do
-    print(line.title and (PREFIX .. line.text) or ("  " .. line.text))
+  for _, line in ipairs(ns.Lines()) do
+    print((line.title or line.note) and (PREFIX .. line.text) or ("  " .. line.text))
   end
 end
 
 -- Looks every listed item up at the auction house, or says why it cannot.
+-- While anything is still loading it searches what is known and says so.
 function ns.SearchAll()
   local names, listed = {}, {}
-  for _, quest in ipairs(ns.Needs()) do
+  local quests, whole = ns.Needs()
+  for _, quest in ipairs(quests) do
     for _, need in ipairs(quest.needs) do
       if not listed[need.name] then
         listed[need.name] = true
@@ -57,12 +64,14 @@ function ns.SearchAll()
     end
   end
   if #names == 0 then
-    print(PREFIX .. ns.NOTHING)
+    print(PREFIX .. (whole and ns.NOTHING or ns.LOADING))
     return
   end
   local ran, why = ns.Search(names)
   if not ran then
     print(PREFIX .. why)
+  elseif not whole then
+    print(PREFIX .. "the list was not complete, as some quests or items were still loading. Search again shortly.")
   end
 end
 
