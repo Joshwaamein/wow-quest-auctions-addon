@@ -23,6 +23,16 @@ function ns.Seen(itemID)
   return price, api.GetAuctionAgeByItemID(ns.NAME, itemID)
 end
 
+-- Calls fn each time Auctionator has taken in new prices.
+function ns.OnPrices(fn)
+  local api = Api()
+  if api and api.RegisterForDBUpdate then
+    api.RegisterForDBUpdate(ns.NAME, function()
+      ns.Guarded(fn)
+    end)
+  end
+end
+
 -- "today", "1 day ago", "5 days ago", or words for an unknown day.
 function ns.Ago(days)
   if not days then

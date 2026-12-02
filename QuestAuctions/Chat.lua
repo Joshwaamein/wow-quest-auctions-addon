@@ -1,6 +1,7 @@
--- The /qa command lists the items your quests still ask for and what the
--- auction house was last seen to have. /qa search looks them up there.
--- Accepting a quest says so at once when one of its items has been seen.
+-- The window opens with /qa, the minimap button, or the game's list of
+-- addons by the minimap. /qa list puts the same list in chat, /qa search
+-- looks the items up at the auction house, and accepting a quest says so at
+-- once when one of its items has been seen.
 
 local _, ns = ...
 
@@ -16,21 +17,34 @@ function ns.Describe(need)
   return ("%s: seen at %s each, %s"):format(lot, ns.FormatMoney(need.price), ns.Ago(need.days))
 end
 
+ns.NOTHING = "No quest in your log asks for an item that can be bought."
+
+-- The list as lines of text, for chat and for the window: a line for each
+-- quest's title, then one for each of its items.
+function ns.Lines()
+  local lines = {}
+  for _, quest in ipairs(ns.Needs()) do
+    table.insert(lines, { text = quest.title, title = true })
+    for _, need in ipairs(quest.needs) do
+      table.insert(lines, { text = ns.Describe(need) })
+    end
+  end
+  return lines
+end
+
 local function List()
-  local quests = ns.Needs()
-  if #quests == 0 then
-    print(PREFIX .. "no quest in your log asks for an item that can be bought.")
+  local lines = ns.Lines()
+  if #lines == 0 then
+    print(PREFIX .. ns.NOTHING)
     return
   end
-  for _, quest in ipairs(quests) do
-    print(PREFIX .. quest.title)
-    for _, need in ipairs(quest.needs) do
-      print("  " .. ns.Describe(need))
-    end
+  for _, line in ipairs(lines) do
+    print(line.title and (PREFIX .. line.text) or ("  " .. line.text))
   end
 end
 
-local function Search()
+-- Looks every listed item up at the auction house, or says why it cannot.
+function ns.SearchAll()
   local names, listed = {}, {}
   for _, quest in ipairs(ns.Needs()) do
     for _, need in ipairs(quest.needs) do
@@ -41,9 +55,9 @@ local function Search()
     end
   end
   if #names == 0 then
-    print(PREFIX .. "no quest in your log asks for an item that can be bought.")
+    print(PREFIX .. ns.NOTHING)
   elseif not ns.Search(names) then
-    print(PREFIX .. "open the auction house first, then type /qa search.")
+    print(PREFIX .. "open the auction house first, then search again.")
   end
 end
 
@@ -52,12 +66,14 @@ SLASH_QUESTAUCTIONS2 = "/questauctions"
 SlashCmdList.QUESTAUCTIONS = function(message)
   local word = message:lower():match("^%s*(%S*)")
   if word == "search" then
-    Search()
+    ns.SearchAll()
   elseif word == "announce" then
     ns.SetOption("announce", not ns.Option("announce"))
     print(PREFIX .. "accepting a quest " .. (ns.Option("announce") and "is" or "is no longer") .. " announced.")
-  else
+  elseif word == "list" then
     List()
+  else
+    ns.ToggleWindow()
   end
 end
 

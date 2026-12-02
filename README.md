@@ -5,7 +5,7 @@ A World of Warcraft addon for the WoW Forever client (build 1.60.1, interface
 for, and says which of those have been seen on the auction house and at what
 price.
 
-Status: version 0.1.0. The tests pass. Nothing has been tried in the game yet.
+Status: version 0.2.0. The tests pass. Nothing has been tried in the game yet.
 
 ## What it needs
 
@@ -26,20 +26,29 @@ folder and restart the game.
 
 ## Using it
 
-- `/qa` (or `/questauctions`) lists each quest in your log that still asks for
-  an item you could buy, with how many are still needed and what was seen:
+- `/qa` (or `/questauctions`) opens the window. `/qa` again, the Escape key or
+  the close button closes it. The addon is also in the game's list of addons
+  by the minimap.
+- A button on the minimap opens the window too. Drag it round the minimap to
+  move it. Where it sits is kept in `QuestAuctionsDB.minimap`.
+- The window lists each quest in your log that still asks for an item you
+  could buy, with how many are still needed and what was seen:
 
   ```
-  QuestAuctions: Wool Would Be Great
-    6x Wool Cloth: seen at 0g 3s 50c each, today
+  Wool Would Be Great
+      6x Wool Cloth: seen at 0g 3s 50c each, today
   ```
 
-  An item with no price on record reads "not seen on the auction house".
-- `/qa search`, with the auction house open, looks those items up in
-  Auctionator's Shopping tab. This is the way to see what is for sale now.
+  An item with no price on record reads "not seen on the auction house". The
+  list is redrawn while the window is open, when your quest log changes and
+  when Auctionator takes in new prices.
+- The window's "Search auction house" button, or `/qa search`, looks those
+  items up in Auctionator's Shopping tab. The auction house must be open.
+  This is the way to see what is for sale now.
+- `/qa list` puts the same list in chat.
 - When you accept a quest, one line is printed for each of its items that has
-  a price on record. `/qa announce` switches that off and on again. The choice
-  is kept in `QuestAuctionsDB`.
+  a price on record. The window's Announce button, or `/qa announce`, switches
+  that off and on again. The choice is kept in `QuestAuctionsDB`.
 
 ## How it decides
 
@@ -82,12 +91,29 @@ docker build -t quest-auctions-tests tests
 docker run --rm -v "<this folder>:/src:ro" quest-auctions-tests
 ```
 
-That runs `luacheck` and then 29 checks. Without Docker, from this folder:
+That runs `luacheck` and then 60 checks. Without Docker, from this folder:
 `luacheck . && lua5.1 tests/run.lua`.
+
+## Libraries
+
+Four libraries are in `QuestAuctions/Libs`, for the minimap button. They are
+the same files AuctionReceipts carries. The game keeps one copy of each
+however many addons carry it, the newest.
+
+| File | Version | For | Where it is kept | Licence |
+|---|---|---|---|---|
+| `LibStub.lua` | 2 | Lets addons share libraries | [Ace3](https://github.com/WoWUIDev/Ace3) carries it | Public domain, stated in the file |
+| `CallbackHandler-1.0.lua` | 8 | Needed by LibDataBroker | [Ace3](https://github.com/WoWUIDev/Ace3) | None stated in the file. The licence of the repository it is kept in is in `CallbackHandler-1.0-LICENSE.txt` |
+| `LibDataBroker-1.1.lua` | 4 | Describes the minimap button | <https://github.com/tekkub/libdatabroker-1-1> | None stated in the file or its repository |
+| `LibDBIcon-1.0.lua` | 57 | Draws the minimap button | <https://www.wowace.com/projects/libdbicon-1-0> | In `LibDBIcon-1.0-LICENSE.txt` |
+
+The copies here were taken from other addons that embed them and have not
+been compared with where they are kept.
 
 ## Licence
 
-QuestAuctions is under the MIT licence, in `LICENSE`.
+QuestAuctions is under the MIT licence, in `LICENSE`. The libraries in
+`QuestAuctions/Libs` keep their own terms, listed under Libraries.
 
 ## Support
 

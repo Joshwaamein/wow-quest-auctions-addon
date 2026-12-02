@@ -4,26 +4,80 @@
 local ADDON = "QuestAuctions"
 
 local printed, ns, frames, timers, reported
-local log, progress, asked, items, prices, ages, searched
+local log, progress, asked, items, prices, ages, searched, priceListeners
 local failures = 0
 
 print = function(text) table.insert(printed, text) end
 
--- Frames. Each keeps the events it registered for and its one script.
-function CreateFrame()
-  local made = { events = {} }
-  function made:RegisterEvent(event) self.events[event] = true end
-  function made:UnregisterEvent(event) self.events[event] = nil end
-  function made:SetScript(_, fn) self.handler = fn end
+-- Frames and the text on them. Each keeps its own events, scripts, text and
+-- whether it is shown. Calls that only change how a frame looks do nothing
+-- here. A call this stand-in does not have fails, as a misspelt one would in
+-- the game.
+local named
+local Widget = {}
+Widget.__index = Widget
+for _, method in ipairs({
+  "SetSize", "SetPoint", "SetFrameStrata", "SetClampedToScreen", "SetMovable", "EnableMouse", "RegisterForDrag",
+  "StartMoving", "StopMovingOrSizing", "SetJustifyH", "SetWordWrap", "SetValue",
+}) do
+  Widget[method] = function() end
+end
+local function new_widget()
+  return setmetatable({ events = {}, scripts = {}, strings = {}, shown = true }, Widget)
+end
+function Widget:RegisterEvent(event) self.events[event] = true end
+function Widget:UnregisterEvent(event) self.events[event] = nil end
+function Widget:SetScript(script, fn) self.scripts[script] = fn end
+function Widget:SetText(text) self.text = text end
+function Widget:GetText() return self.text or "" end
+function Widget:IsShown() return self.shown end
+-- A new frame starts shown, and only a hidden one is told it has been shown.
+function Widget:SetShown(shown)
+  local was = self.shown
+  self.shown = shown
+  if shown and not was and self.scripts.OnShow then
+    self.scripts.OnShow(self)
+  end
+end
+function Widget:Show() self:SetShown(true) end
+function Widget:Hide() self:SetShown(false) end
+function Widget:CreateFontString()
+  local text = new_widget()
+  table.insert(self.strings, text)
+  return text
+end
+-- A frame made from one of the game's templates has the parts it gives.
+function CreateFrame(kind, name, _, template)
+  local made = new_widget()
+  made.kind = kind
   table.insert(frames, made)
+  if name then
+    named[name] = made
+  end
+  if template == "BasicFrameTemplateWithInset" then
+    made.TitleText = new_widget()
+  elseif template == "FauxScrollFrameTemplate" then
+    made.ScrollBar = new_widget()
+  end
   return made
+end
+UIParent = {}
+
+-- The game's scrolling list: how far down it is, in rows, is kept on the
+-- scroll frame, and scrolling runs what redraws the rows.
+function FauxScrollFrame_GetOffset(scroll) return scroll.offset or 0 end
+function FauxScrollFrame_SetOffset(scroll, offset) scroll.offset = offset end
+function FauxScrollFrame_Update(scroll, total, shown) scroll.total, scroll.rowsShown = total, shown end
+function FauxScrollFrame_OnVerticalScroll(scroll, value, rowHeight, redraw)
+  scroll.offset = math.floor(value / rowHeight + 0.5)
+  redraw()
 end
 
 -- The client only delivers an event to a frame that registered for it.
 local function fire(event, ...)
   for _, made in ipairs(frames) do
     if made.events[event] then
-      made.handler(made, event, ...)
+      made.scripts.OnEvent(made, event, ...)
     end
   end
 end
@@ -101,14 +155,27 @@ local auctionator = { API = { v1 = {
     called_properly(callerID, 0)
     searched = names
   end,
+  RegisterForDBUpdate = function(callerID, fn)
+    called_properly(callerID, 0)
+    assert(type(fn) == "function")
+    table.insert(priceListeners, fn)
+  end,
 } } }
 
--- The game loads the files named in the .toc, in that order.
+-- The libraries for the minimap button. They are only there when a check
+-- supplies stand-ins for them. The stand-ins keep what the addon hands them.
+local libraries
+
+-- The game loads the files named in the .toc, in that order. The libraries
+-- in it are not loaded here.
 local function load_addon(saved)
   QuestAuctionsDB, SlashCmdList = saved, {}
   printed, ns, frames, timers, reported = {}, {}, {}, {}, {}
   log, progress, asked, items, prices, ages, searched = {}, {}, {}, {}, {}, {}, nil
+  named, priceListeners, UISpecialFrames = {}, {}, {}
   Auctionator, AuctionHouseFrame = auctionator, nil
+  local supplied = libraries
+  LibStub = supplied and function(name) return supplied[name] end or nil
   for line in io.lines(ADDON .. "/" .. ADDON .. ".toc") do
     local file = line:match("^([%w_]+%.lua)%s*$")
     if file then
@@ -177,8 +244,8 @@ end
 load_addon(nil)
 check("first load starts with no choices made", type(QuestAuctionsDB.options) == "table"
   and next(QuestAuctionsDB.options) == nil)
-SlashCmdList.QUESTAUCTIONS("")
-check("an empty quest log says there is nothing to buy", said("no quest in your log asks for an item"))
+SlashCmdList.QUESTAUCTIONS("list")
+check("an empty quest log says there is nothing to buy", said("No quest in your log asks for an item"))
 
 scene(nil)
 local quests = ns.Needs()
@@ -188,8 +255,8 @@ check("only the quest with an item that can be bought is listed, once",
 check("a finished objective is left out and the other says how many are still needed",
   #quests[1].needs == 1 and need.itemID == 2592 and need.name == "Wool Cloth" and need.wanted == 6)
 check("the price and age come from Auctionator", need.price == 350 and need.days == 0)
-SlashCmdList.QUESTAUCTIONS("")
-check("/qa names the quest and the item with its price",
+SlashCmdList.QUESTAUCTIONS("list")
+check("/qa list names the quest and the item with its price",
   said("QuestAuctions: Wool Would Be Great") and said("6x Wool Cloth: seen at 0g 3s 50c each, today"))
 check("items that bind when picked up or are quest items are never listed",
   not said("Soulbound Thing") and not said("Quest Thing"))
@@ -276,5 +343,118 @@ pass_time()
 check("the choice is kept at the next load", #printed == 0)
 check("nothing failed", #reported == 0)
 
+-- The window
+local function button(text)
+  for _, made in ipairs(frames) do
+    if made.kind == "Button" and made:GetText():find(text, 1, true) then
+      return made
+    end
+  end
+end
+local function row(index) return named.QuestAuctionsWindow.strings[index]:GetText() end
+
+scene(nil)
+fire("PLAYER_LOGIN")
+check("no window is built until it is asked for", named.QuestAuctionsWindow == nil)
+SlashCmdList.QUESTAUCTIONS("")
+local window = named.QuestAuctionsWindow
+check("/qa opens a window with the addon's name, which the Escape key closes",
+  window.shown and window.TitleText:GetText() == ADDON and UISpecialFrames[1] == "QuestAuctionsWindow")
+check("the window lists the quest in gold and its item under it",
+  row(1) == "|cffffd100Wool Would Be Great|r" and row(2) == "    6x Wool Cloth: seen at 0g 3s 50c each, today"
+    and row(3) == "")
+prices[2592] = 400
+fire("QUEST_LOG_UPDATE")
+check("the list is redrawn when the quest log changes", row(2):find("0g 4s 0c", 1, true) ~= nil)
+prices[2592] = 500
+priceListeners[1]()
+check("and when Auctionator takes in new prices", #priceListeners == 1 and row(2):find("0g 5s 0c", 1, true) ~= nil)
+
+button("Announce").scripts.OnClick()
+check("the announce button switches the announcement off and says so",
+  button("Announce"):GetText() == "Announce: off" and QuestAuctionsDB.options.announce == false)
+button("Search").scripts.OnClick()
+check("the search button with the auction house closed asks for it to be opened",
+  searched == nil and said("open the auction house first"))
+AuctionHouseFrame = { IsShown = function() return true end }
+button("Search").scripts.OnClick()
+check("with it open the search button hands Auctionator the items", #searched == 1 and searched[1] == "Wool Cloth")
+
+SlashCmdList.QUESTAUCTIONS("")
+check("/qa again closes the window", not window.shown)
+prices[2592] = 600
+fire("QUEST_LOG_UPDATE")
+check("a closed window is not redrawn", row(2):find("0g 5s 0c", 1, true) ~= nil)
+QuestAuctions_OnAddonCompartmentClick()
+check("the game's list of addons opens it, up to date", window.shown and row(2):find("0g 6s 0c", 1, true) ~= nil)
+
+-- More lines than the window has rows
+log = {}
+for index = 1, 25 do
+  table.insert(log, { questID = 200 + index, title = "Quest " .. index })
+  asked[200 + index] = { nil, nil, { { 2592, nil, 0 } } }
+  progress[200 + index] = { { type = "item", numRequired = 1, numFulfilled = 0, finished = false } }
+end
+fire("QUEST_LOG_UPDATE")
+local scroll
+for _, made in ipairs(frames) do
+  scroll = made.kind == "ScrollFrame" and made or scroll
+end
+check("the scroll bar is told how many lines there are", scroll.total == 50 and scroll.rowsShown == 18)
+scroll.scripts.OnVerticalScroll(scroll, 32)
+check("scrolling moves the list down", row(1) == "|cffffd100Quest 2|r")
+window:Hide()
+window:Show()
+check("opening the window again starts at the top", row(1) == "|cffffd100Quest 1|r")
+log = {}
+fire("QUEST_LOG_UPDATE")
+check("with nothing to buy the window says so", row(1) == ns.NOTHING and row(2) == "")
+check("nothing failed in the window", #reported == 0)
+
+-- The minimap button. The stand-ins keep what the addon hands the libraries.
+-- They are not the libraries.
+do
+  local icon, made = nil, 0
+  libraries = {
+    ["LibDataBroker-1.1"] = { NewDataObject = function(_, _, object) return object end },
+    ["LibDBIcon-1.0"] = {
+      IsRegistered = function() return icon ~= nil end,
+      Register = function(_, name, object, db)
+        icon, made = { name = name, object = object, db = db }, made + 1
+      end,
+    },
+  }
+  scene({ options = {}, minimap = "not a table" })
+  fire("PLAYER_LOGIN")
+  icon = icon or { object = { OnClick = function() end, OnTooltipShow = function() end } }
+  check("a button is put on the minimap, and where it sits is kept with the choices",
+    icon.name == ADDON and type(QuestAuctionsDB.minimap) == "table" and icon.db == QuestAuctionsDB.minimap
+      and type(icon.object.icon) == "string")
+  local tip = {}
+  icon.object.OnTooltipShow({ AddLine = function(_, text) table.insert(tip, text) end })
+  check("pointing at the button names the addon and says what a click does",
+    tip[1] == ADDON and tip[2] ~= nil and tip[2]:find("Click", 1, true) ~= nil)
+  icon.object.OnClick()
+  local opened = named.QuestAuctionsWindow or new_widget()
+  check("clicking the minimap button opens the window", named.QuestAuctionsWindow ~= nil and opened.shown)
+  icon.object.OnClick()
+  check("clicking it again closes the window", not opened.shown)
+  fire("PLAYER_LOGIN")
+  check("the button is only made once", made == 1)
+  check("nothing failed with the minimap button", #reported == 0)
+  libraries = nil
+end
+
+-- Every file the .toc names is there, the libraries included.
+for line in io.lines(ADDON .. "/" .. ADDON .. ".toc") do
+  local file = line:match("^([%w_%.%-\\]+%.lua)%s*$")
+  if file then
+    local found = io.open(ADDON .. "/" .. file:gsub("\\", "/"))
+    check("the .toc names a file that exists: " .. file, found ~= nil)
+    if found then
+      found:close()
+    end
+  end
+end
 io.write(failures == 0 and "all checks passed\n" or (failures .. " checks failed\n"))
 os.exit(failures == 0 and 0 or 1)

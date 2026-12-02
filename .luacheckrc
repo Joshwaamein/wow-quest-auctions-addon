@@ -1,12 +1,18 @@
 std = "lua51"
 
+-- Other people's libraries, kept as they were published.
+exclude_files = { "QuestAuctions/Libs" }
+
 files["QuestAuctions"] = {
   read_globals = {
     "Auctionator", "AuctionHouseFrame", "C_Item", "C_QuestLog", "C_Timer", "CreateFrame", "Enum",
     "LibQuestieDB", "geterrorhandler", "issecretvalue",
+    "FauxScrollFrame_GetOffset", "FauxScrollFrame_OnVerticalScroll", "FauxScrollFrame_SetOffset",
+    "FauxScrollFrame_Update", "LibStub", "UIParent", "UISpecialFrames",
   },
   globals = {
-    "QuestAuctionsDB", "SLASH_QUESTAUCTIONS1", "SLASH_QUESTAUCTIONS2", "SlashCmdList",
+    "QuestAuctionsDB", "QuestAuctions_OnAddonCompartmentClick", "SLASH_QUESTAUCTIONS1", "SLASH_QUESTAUCTIONS2",
+    "SlashCmdList",
   },
 }
 
@@ -15,5 +21,7 @@ files["tests"] = {
   globals = {
     "Auctionator", "AuctionHouseFrame", "C_Item", "C_QuestLog", "C_Timer", "CreateFrame", "Enum",
     "LibQuestieDB", "QuestAuctionsDB", "SlashCmdList", "geterrorhandler", "issecretvalue", "print",
+    "FauxScrollFrame_GetOffset", "FauxScrollFrame_OnVerticalScroll", "FauxScrollFrame_SetOffset",
+    "FauxScrollFrame_Update", "LibStub", "QuestAuctions_OnAddonCompartmentClick", "UIParent", "UISpecialFrames",
   },
 }

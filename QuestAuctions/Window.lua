@@ -1,0 +1,141 @@
+-- The list in a window of its own, a button on the minimap that opens it,
+-- and the addon's place in the game's list of addons by the minimap. The
+-- window is built the first time it is asked for.
+
+local _, ns = ...
+
+local NAME = ns.NAME
+local ROWS, ROW_HEIGHT = 18, 16
+local WIDTH, HEIGHT = 520, 380
+local ICON = "Interface\\Icons\\INV_Misc_Note_01"
+
+local window, scroll, announce
+local rows, lines = {}, {}
+
+local function ShowRows()
+  local offset = FauxScrollFrame_GetOffset(scroll)
+  for index, row in ipairs(rows) do
+    row:SetText(lines[offset + index] or "")
+  end
+  -- Shows the scroll bar only when there are more lines than rows.
+  FauxScrollFrame_Update(scroll, #lines, ROWS, ROW_HEIGHT)
+end
+
+-- Fills the window in from the quest log as it stands now. A quest's title
+-- is in gold, and its items sit under it, set in from the left.
+local function Refresh()
+  lines = {}
+  for _, line in ipairs(ns.Lines()) do
+    table.insert(lines, line.title and ("|cffffd100%s|r"):format(line.text) or ("    " .. line.text))
+  end
+  if #lines == 0 then
+    lines[1] = ns.NOTHING
+  end
+  announce:SetText(ns.Option("announce") and "Announce: on" or "Announce: off")
+  ShowRows()
+end
+
+local function Button(text, fromLeft, onClick)
+  local button = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+  button:SetSize(170, 22)
+  button:SetPoint("TOPLEFT", fromLeft, -32)
+  button:SetText(text)
+  button:SetScript("OnClick", onClick)
+  return button
+end
+
+local function Build()
+  window = CreateFrame("Frame", "QuestAuctionsWindow", UIParent, "BasicFrameTemplateWithInset")
+  window:SetSize(WIDTH, HEIGHT)
+  window:SetPoint("CENTER")
+  window:SetFrameStrata("HIGH")
+  window:SetClampedToScreen(true)
+  window:SetMovable(true)
+  window:EnableMouse(true)
+  window:RegisterForDrag("LeftButton")
+  window:SetScript("OnDragStart", window.StartMoving)
+  window:SetScript("OnDragStop", window.StopMovingOrSizing)
+  window.TitleText:SetText(NAME)
+  -- The Escape key closes the windows named in this list.
+  table.insert(UISpecialFrames, "QuestAuctionsWindow")
+
+  for index = 1, ROWS do
+    local row = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row:SetPoint("TOPLEFT", 16, -44 - index * ROW_HEIGHT)
+    row:SetSize(WIDTH - 56, ROW_HEIGHT)
+    row:SetJustifyH("LEFT")
+    row:SetWordWrap(false)
+    rows[index] = row
+  end
+  scroll = CreateFrame("ScrollFrame", nil, window, "FauxScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT", 12, -60)
+  scroll:SetPoint("BOTTOMRIGHT", -34, 12)
+  scroll:SetScript("OnVerticalScroll", function(_, value)
+    FauxScrollFrame_OnVerticalScroll(scroll, value, ROW_HEIGHT, ShowRows)
+  end)
+
+  Button("Search auction house", 14, ns.SearchAll)
+  announce = Button("", 190, function()
+    ns.SetOption("announce", not ns.Option("announce"))
+    Refresh()
+  end)
+
+  window:SetScript("OnShow", function()
+    -- Opened afresh, the list starts at its top.
+    FauxScrollFrame_SetOffset(scroll, 0)
+    scroll.ScrollBar:SetValue(0)
+    Refresh()
+  end)
+  -- A new frame starts shown. Hidden here, showing it fills in the list.
+  window:Hide()
+end
+
+-- Opens the window, or closes it when it is open.
+function ns.ToggleWindow()
+  if not window then
+    Build()
+  end
+  window:SetShown(not window:IsShown())
+end
+
+-- The list is kept up to date while it is on show.
+local function RefreshIfOpen()
+  if window and window:IsShown() then
+    Refresh()
+  end
+end
+
+ns.On("QUEST_LOG_UPDATE", RefreshIfOpen)
+
+-- A button on the minimap, made the way the other addons make theirs. Where
+-- it has been dragged to is kept with the addon's choices.
+ns.On("PLAYER_LOGIN", function()
+  ns.OnPrices(RefreshIfOpen)
+  local broker = LibStub and LibStub("LibDataBroker-1.1", true)
+  local icons = LibStub and LibStub("LibDBIcon-1.0", true)
+  if not broker or not icons or icons:IsRegistered(NAME) then
+    return
+  end
+  if type(QuestAuctionsDB.minimap) ~= "table" then
+    QuestAuctionsDB.minimap = {}
+  end
+  local launcher = broker:NewDataObject(NAME, {
+    type = "launcher",
+    label = NAME,
+    icon = ICON,
+    OnClick = function()
+      ns.ToggleWindow()
+    end,
+    OnTooltipShow = function(tooltip)
+      tooltip:AddLine(NAME)
+      tooltip:AddLine("Click to see which quest items the auction house has had.", 1, 1, 1)
+    end,
+  })
+  icons:Register(NAME, launcher, QuestAuctionsDB.minimap)
+end)
+
+-- Named in the .toc file, which puts the addon in the game's list of addons
+-- by the minimap. Clicking it there calls this.
+function QuestAuctions_OnAddonCompartmentClick()
+  ns.ToggleWindow()
+end
