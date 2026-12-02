@@ -80,7 +80,7 @@ folder and restart the game.
   named from QuestieDB.
 - `/qa search` searches by item name. Two items with the same name are
   searched once.
-- Only the English client is tested.
+- The addon's own text is in English only.
 
 ## Tests
 
