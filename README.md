@@ -4,6 +4,10 @@
   <img src="images/logo.png" alt="QuestAuctions logo: a checklist with two items ticked and a gold coin" width="160">
 </p>
 
+<p align="center">
+  <a href="https://www.curseforge.com/wow/addons/questauctions">QuestAuctions on CurseForge</a>
+</p>
+
 A World of Warcraft addon for the WoW Forever client (build 1.60.1, interface
 `16001`). It looks at the quests in your log, finds the items they still ask
 for, and says which of those have been seen on the auction house and at what
