@@ -13,7 +13,9 @@ A World of Warcraft addon for the WoW Forever client (build 1.60.1, interface
 for, and says which of those have been seen on the auction house and at what
 price.
 
-Status: version 0.2.0. The tests pass. Nothing has been tried in the game yet.
+Status: version 0.2.0. The tests pass. Version 0.2.0 as released has loaded in
+the game and saved its choices. What it lists has not been compared with the
+game, and the changes since that release have not been tried there.
 
 ## What it needs
 
