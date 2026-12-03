@@ -50,7 +50,9 @@ folder and restart the game.
   An item with no price on record reads "not seen on the auction house". The
   list is redrawn while the window is open, a moment after your quest log
   changes, when the game finishes loading an item, and when Auctionator takes
-  in new prices.
+  in new prices. While the game is still loading a quest or an item, the
+  window and `/qa list` say so in one line, and `/qa search` searches what is
+  known and says the list was not complete.
 - The window's "Search auction house" button, or `/qa search`, looks those
   items up in Auctionator's Shopping tab. The auction house must be open.
   This is the way to see what is for sale now. When a search cannot run, a
@@ -69,9 +71,12 @@ folder and restart the game.
   quest needs that are not objectives are not looked at.
 - How many are still needed comes from the quest log's own item objectives.
   Each is matched to QuestieDB's item by the item's name in the objective's
-  text, and by position where names cannot decide.
-- A quest whose item objectives the game has not loaded yet, or that differ in
-  number from QuestieDB's, is left out until they agree.
+  text. Where names cannot decide and the two lists are the same length, they
+  are matched by position.
+- A quest whose item objectives the game has not loaded yet is left out until
+  it has. When the quest log lists a different number of item objectives from
+  QuestieDB, they are matched by name alone, and an item no objective names is
+  listed with no count.
 - An objective the quest log marks finished is left out.
 - An item that binds when picked up, or is a quest item, cannot be sold at the
   auction house and is left out. An item the game has not loaded yet is left
@@ -89,10 +94,10 @@ folder and restart the game.
 - Auctionator's record has no count of how many were for sale, so the addon
   cannot say whether there are enough.
 - Matching the quest log to QuestieDB falls back to position when an
-  objective's text does not name its item. That assumes both list a quest's
-  item objectives in the same order, which has not been checked in the game.
-- A quest QuestieDB does not know is skipped. So is one whose item objectives
-  never agree in number with QuestieDB's.
+  objective's text does not name its item and both list the same number. That
+  assumes both list a quest's item objectives in the same order, which has not
+  been checked in the game.
+- A quest QuestieDB does not know is skipped.
 - `/qa search` searches by item name. Two items with the same name are
   searched once. A name wrapped in double quotes, or holding `;` or `^`, is
   left out of the search, because Auctionator reads those as its own search
@@ -108,7 +113,7 @@ docker build -t quest-auctions-tests tests
 docker run --rm -v "<this folder>:/src:ro" quest-auctions-tests
 ```
 
-That runs `luacheck` and then 152 checks. Without Docker, from this folder:
+That runs `luacheck` and then 168 checks. Without Docker, from this folder:
 `luacheck . && lua5.1 tests/run.lua`.
 
 ## Libraries
