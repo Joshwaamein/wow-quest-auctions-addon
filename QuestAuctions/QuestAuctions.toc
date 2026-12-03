@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: QuestAuctions
 ## Notes: Says which items your quests ask for have been seen on the auction house, and at what price.
-## Version: 0.2.0
+## Version: 0.3.0
 ## Author: Joshwaamein
 ## X-License: MIT
 ## IconTexture: Interface\Icons\INV_Misc_Note_01

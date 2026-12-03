@@ -13,9 +13,12 @@ A World of Warcraft addon for the WoW Forever client (build 1.60.1, interface
 for, and says which of those have been seen on the auction house and at what
 price.
 
-Status: version 0.2.0. The tests pass. Version 0.2.0 as released has loaded in
-the game and saved its choices. What it lists has not been compared with the
-game, and the changes since that release have not been tried there.
+Status: version 0.3.0. The tests pass. Tried in the game: a quest that asks
+for an item that can be traded was listed with how many are still needed, and
+the line saying something is still loading went away within a few seconds.
+The prices shown have not been compared with the auction house, and what
+happens when the game never loads a quest or an item has only been run in the
+tests.
 
 ## What it needs
 
