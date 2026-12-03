@@ -74,13 +74,15 @@ folder and restart the game.
   text. Where names cannot decide and the two lists are the same length, they
   are matched by position.
 - A quest whose item objectives the game has not loaded yet is left out until
-  it has. When the quest log lists a different number of item objectives from
+  it has. One that still gives none after three looks is listed with no
+  counts. When the quest log lists a different number of item objectives from
   QuestieDB, they are matched by name alone, and an item no objective names is
   listed with no count.
 - An objective the quest log marks finished is left out.
 - An item that binds when picked up, or is a quest item, cannot be sold at the
   auction house and is left out. An item the game has not loaded yet is left
-  out until it has, because whether it binds is not known.
+  out until it has, because whether it binds is not known. If the game says
+  it cannot load the item, the item is listed without that check.
 - The price and its age come from Auctionator
   (`GetAuctionPriceByItemID`, `GetAuctionAgeByItemID`).
 
@@ -113,7 +115,7 @@ docker build -t quest-auctions-tests tests
 docker run --rm -v "<this folder>:/src:ro" quest-auctions-tests
 ```
 
-That runs `luacheck` and then 168 checks. Without Docker, from this folder:
+That runs `luacheck` and then 195 checks. Without Docker, from this folder:
 `luacheck . && lua5.1 tests/run.lua`.
 
 ## Libraries
