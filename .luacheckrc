@@ -1,7 +1,7 @@
 std = "lua51"
 
 -- Other people's libraries, kept as they were published. The dist folder is
--- not part of the project: it holds release zips and copies of saved files.
+-- not part of the project and is not linted.
 exclude_files = { "QuestAuctions/Libs", "dist" }
 
 -- The parts of the game and of Auctionator the addon uses. Each is listed
