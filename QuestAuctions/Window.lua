@@ -45,9 +45,9 @@ local function Refresh()
   announce:SetText(ns.Option("announce") and "Announce: on" or "Announce: off")
   ShowRows()
   if not whole then
-    -- The wait for a quest's rows ends by the clock, and the game may say
-    -- nothing when it does. One more look a little later lets the loading
-    -- line go by itself.
+    -- The wait for a quest's rows, and for an item the game gives no answer
+    -- for, ends by the clock, and the game may say nothing when it does.
+    -- One more look a little later lets the loading line go by itself.
     RefreshSoon()
   end
 end

@@ -56,34 +56,37 @@ local function InLog(questID)
   return false
 end
 
--- When a quest the log holds was first seen without its rows, on the game's
--- clock, in seconds.
-local firstUnfilled = {}
--- Some quests never get their rows. This long after one was first seen
--- without them it is taken as it is, so that it is not waited for without
--- end. Time is counted and not looks, since looks can come many in a moment
--- or none for minutes.
+-- For each quest the log holds that was seen without its rows: when the
+-- wait for them began, on the game's clock, in seconds.
+local unfilled = {}
+-- Some quests never get their rows. This long after the wait for one began
+-- it is taken as it is, so that it is not waited for without end. Time is
+-- counted and not looks, since looks can come many in a moment or none for
+-- minutes.
 local ROWS_WAIT = 2
 
 -- Notes a look that found a quest without its rows, and says whether the
 -- quest is still waited for. A quest the log does not hold yet has only
--- just been accepted, so its wait has not begun.
+-- just been accepted, so its wait has not begun. Once the wait is over the
+-- quest stays settled however long it goes unlooked at: rows that have not
+-- come by then are not coming, and a look that does find rows forgets the
+-- note.
 local function WaitingForRows(questID, inLog)
   if not inLog then
-    firstUnfilled[questID] = nil
+    unfilled[questID] = nil
     return true
   end
   local now = GetTime()
-  firstUnfilled[questID] = firstUnfilled[questID] or now
-  return now - firstUnfilled[questID] < ROWS_WAIT
+  unfilled[questID] = unfilled[questID] or now
+  return now - unfilled[questID] < ROWS_WAIT
 end
 
 -- A quest that has left the log is waited for afresh if it comes back.
 -- Given the quests the log holds now, by number.
 local function ForgetGone(held)
-  for questID in pairs(firstUnfilled) do
+  for questID in pairs(unfilled) do
     if not held[questID] then
-      firstUnfilled[questID] = nil
+      unfilled[questID] = nil
     end
   end
 end
@@ -95,14 +98,15 @@ end
 ns.On("QUEST_ACCEPTED", function(first, second)
   local questID = second or first
   if not Hidden(questID) and type(questID) == "number" then
-    firstUnfilled[questID] = nil
+    unfilled[questID] = nil
   end
 end)
 
 -- The item rows among the rows the quest log gave for a quest, in its
 -- order. Nil when they cannot be used, and then true while the log is still
 -- filling them in, false when the game will not let them be read at all.
-local function ItemRows(objectives)
+-- Once the wait is over, a row still being filled in is passed over.
+local function ItemRows(objectives, waitOver)
   if not Hidden(objectives) and (objectives == nil or (Readable(objectives) and #objectives == 0)) then
     -- A quest that asks for items has rows, so a log with none is not done.
     return nil, true
@@ -117,7 +121,7 @@ local function ItemRows(objectives)
     elseif objective.type == nil and Hidden(objective.text) then
       -- Hidden words stay hidden, so they cannot say the row is on its way.
       return nil, false
-    elseif objective.type == nil and type(objective.text) == "string" and objective.text ~= "" then
+    elseif not waitOver and objective.type == nil and type(objective.text) == "string" and objective.text ~= "" then
       -- A row with words but no type is still being filled in. Some quests
       -- keep a row with no words and no type for good, and that one is
       -- passed over, as Questie does. So is one with no text at all.
@@ -135,15 +139,20 @@ end
 
 -- The quest log's own item objectives, in its order. Nil when they cannot
 -- be used, and then true while the log is still filling them in, false when
--- the game will not let them be read at all or the wait for them is over.
--- No rows and a row not yet filled in share the one wait.
+-- the game will not let them be read at all or it gave none and the wait
+-- for them is over. No rows and a row not yet filled in share the one wait.
+-- When it is over, the rows that have their type are the ones used.
 local function Progress(questID, inLog)
-  local rows, filling = ItemRows(C_QuestLog.GetQuestObjectives(questID))
-  if filling then
-    return nil, WaitingForRows(questID, inLog)
+  local objectives = C_QuestLog.GetQuestObjectives(questID)
+  local rows, filling = ItemRows(objectives)
+  if not filling then
+    unfilled[questID] = nil
+    return rows, false
   end
-  firstUnfilled[questID] = nil
-  return rows, false
+  if WaitingForRows(questID, inLog) then
+    return nil, true
+  end
+  return ItemRows(objectives, true), false
 end
 
 -- An item that binds when picked up, or is a quest item, cannot be sold at
@@ -167,27 +176,42 @@ local function Name(itemID)
     or ("item " .. itemID)
 end
 
--- True for an item the list waits on the game for and has had no answer
--- for, false for one the game said it cannot load, nil for any other.
+-- For an item the list waits on the game for and has had no answer for,
+-- when it was first waited for, on the game's clock, in seconds. False for
+-- one taken as one the game cannot load, nil for any other.
 local askedToLoad = {}
 local answerListeners = {}
+-- The game may never answer, and some clients have no way to ask. This long
+-- after an item was first waited for it is taken as one the game cannot
+-- load, so that it is not waited for without end.
+local LOAD_WAIT = 5
 
 -- Asks the game to load an item, once until it answers. Its answer is
 -- ITEM_DATA_LOAD_RESULT. Some clients have no way to ask and never answer,
--- and there the item stays noted as waited for.
+-- and there only the clock ends the wait.
 local function AskToLoad(itemID)
   if askedToLoad[itemID] then
     return
   end
   -- Noted first, because the game can answer before the call returns.
-  askedToLoad[itemID] = true
+  askedToLoad[itemID] = GetTime()
   if C_Item.RequestLoadItemDataByID then
     C_Item.RequestLoadItemDataByID(itemID)
   end
 end
 
+-- True while an item the game has not loaded is still waited for. One whose
+-- wait is over is noted as one the game cannot load.
+local function WaitingToLoad(itemID)
+  local since = askedToLoad[itemID]
+  if since and GetTime() - since >= LOAD_WAIT then
+    askedToLoad[itemID] = false
+  end
+  return askedToLoad[itemID] ~= false
+end
+
 -- True for an item whose data coming in can change the list: one waited
--- for, or one the game said it cannot load and loads after all.
+-- for, or one taken as one the game cannot load that loads after all.
 function ns.Awaited(itemID)
   return askedToLoad[itemID] ~= nil
 end
@@ -318,13 +342,13 @@ local function NeedsOf(questID, inLog)
     local row = rowOf[index]
     if not (row and row.finished == true) then
       local cannotBeSold = CannotBeSold(itemID)
-      if cannotBeSold == nil and askedToLoad[itemID] ~= false then
+      if cannotBeSold == nil and WaitingToLoad(itemID) then
         -- Not loaded, so it may be one that cannot be sold. Left out for now.
         ready = false
         AskToLoad(itemID)
       elseif not cannotBeSold then
-        -- An item the game says it cannot load is listed as well, since
-        -- nothing will ever say whether it binds.
+        -- An item the game says it cannot load, or gave no answer for in
+        -- time, is listed as well, since nothing says whether it binds.
         table.insert(needs, Need(questID, itemID, row))
       end
     end

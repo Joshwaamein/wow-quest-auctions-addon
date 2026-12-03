@@ -705,6 +705,35 @@ C_Item.RequestLoadItemDataByID = realRequest
 check("a client that cannot be asked to load an item fails nothing, and the quest is not ready",
   unloaded ~= nil and #unloaded == 0 and unloadedReady == false and quiet())
 
+-- An item the game never answers for. It is waited for until five seconds
+-- after it was first waited for, and then taken as one the game cannot load.
+scene(nil)
+items[900].loaded = false
+call(ns.QuestNeeds, 102)
+pass_time(4.5)
+unloaded, unloadedReady = call(ns.QuestNeeds, 102)
+check("an item the game has not answered for is still waited for four and a half seconds on",
+  unloaded ~= nil and #unloaded == 0 and unloadedReady == false)
+pass_time(0.5)
+unloaded, unloadedReady = call(ns.QuestNeeds, 102)
+check("five seconds after it was first waited for it is listed without knowing whether it binds, and not waited for",
+  unloaded ~= nil and #unloaded == 1 and unloaded[1].itemID == 900 and unloaded[1].name == "item 900"
+    and unloadedReady == true and #requested == 1 and quiet())
+items[900].loaded = true
+unloaded, unloadedReady = call(ns.QuestNeeds, 102)
+check("if the game loads it after that, it is left out as one that cannot be sold",
+  unloaded ~= nil and #unloaded == 0 and unloadedReady == true and quiet())
+scene(nil)
+items[2592].loaded = false
+C_Item.RequestLoadItemDataByID = nil
+call(ns.QuestNeeds, 101)
+pass_time(5)
+unloaded, unloadedReady = call(ns.QuestNeeds, 101)
+C_Item.RequestLoadItemDataByID = realRequest
+check("on a client that cannot be asked to load an item the wait ends after the same five seconds",
+  unloaded ~= nil and #unloaded == 1 and unloaded[1].itemID == 2592 and unloaded[1].wanted == 6
+    and unloadedReady == true and quiet())
+
 -- Rows that are all there, each with its type, but not as many as QuestieDB
 -- has items. That never changes, so the quest is listed from what the names
 -- can pair, whatever the order.
@@ -820,6 +849,15 @@ do
     return #found == 1 and found[1].questID == 101 and #found[1].needs == 2 and found[1].needs[1].wanted == nil
       and found[1].needs[2].wanted == nil and complete == true
   end
+  -- Looks three times, a second apart, which sees the two second wait
+  -- through. Gives what the last look found.
+  local function watch()
+    look()
+    pass_time(1)
+    look()
+    pass_time(1)
+    return look()
+  end
   scene(nil)
   local rows = progress[101]
   progress[101] = nil
@@ -851,6 +889,20 @@ do
   pass_time(2)
   check("a second look is enough when two seconds lie between the two", settled(look()) and quiet())
 
+  -- Seen without rows once, then not looked at for longer than the wait.
+  -- Rows that have not come in all that time are not coming, so the quest
+  -- is listed at once and stays listed, however far apart the looks are.
+  scene(nil)
+  progress[101] = nil
+  look()
+  pass_time(60)
+  check("a quest seen without rows once and still without them a minute later is listed at once",
+    settled(look()) and quiet())
+  pass_time(10)
+  check("and it stays listed at a look ten seconds after that", settled(look()) and quiet())
+  pass_time(600)
+  check("and at one ten minutes after that", settled(look()) and quiet())
+
   scene(nil)
   progress[101] = nil
   look()
@@ -868,20 +920,17 @@ do
   -- saying it was accepted can tell.
   scene({ options = { announce = false } })
   progress[101] = nil
-  look()
-  pass_time(3)
-  local before = settled(look())
+  local before = settled(watch())
   fire("QUEST_ACCEPTED", 101)
   local again, againComplete = look()
   check("a settled quest that is accepted again is waited for afresh",
     before and #again == 0 and againComplete == false)
-  pass_time(3)
-  before = settled(look())
+  before = settled(watch())
   fire("QUEST_ACCEPTED", 2, 101)
   again, againComplete = look()
   check("so is one accepted on a client that sends the log index first",
     before and #again == 0 and againComplete == false)
-  pass_time(3)
+  watch()
   fire("QUEST_ACCEPTED", 102)
   check("accepting another quest leaves it settled", settled(look()) and #timers == 0 and quiet())
 
@@ -931,6 +980,31 @@ do
   local filled = look()
   check("when the row gets its type after all the rows are used",
     #filled == 1 and #filled[1].needs == 1 and filled[1].needs[1].wanted == 6 and quiet())
+
+  -- Rows that have their type beside one that never gets it. When the wait
+  -- is over only that one is passed over.
+  scene(nil)
+  progress[101] = {
+    { type = "item", text = "Linen Cloth: 5/5", numRequired = 5, numFulfilled = 5, finished = true },
+    { text = "Speak to the tailor", finished = false },
+    { type = "item", text = "Wool Cloth: 4/10", numRequired = 10, numFulfilled = 4, finished = false },
+  }
+  look()
+  pass_time(2)
+  local kept, keptComplete = look()
+  check("when the wait is over the rows that have a type are kept: a finished item is left out, the other is counted",
+    #kept == 1 and #kept[1].needs == 1 and kept[1].needs[1].itemID == 2592 and kept[1].needs[1].wanted == 6
+      and keptComplete == true and quiet())
+  progress[101] = {
+    { type = "item", numRequired = 10, numFulfilled = 4, finished = false },
+    { type = "item", numRequired = 5, numFulfilled = 5, finished = true },
+    { text = "Linen Cloth: 5/5", finished = true },
+  }
+  pass_time(1)
+  kept, keptComplete = look()
+  check("kept rows that name no item are paired by their place when there is one for each item",
+    #kept == 1 and #kept[1].needs == 1 and kept[1].needs[1].itemID == 2592 and kept[1].needs[1].wanted == 6
+      and keptComplete == true and quiet())
 
   scene(nil)
   progress[101] = nil
@@ -1496,6 +1570,24 @@ fire("ITEM_DATA_LOAD_RESULT", 2592, true)
 check("the game loading it after all asks for a redraw too", #timers == 1 and timers[1].delay == 0.2)
 pass_time(0.2)
 check("and the window then gives it the game's name",
+  row(2) == "    6x Wool Cloth: seen at 0g 3s 50c each, today" and #timers == 0 and quiet())
+
+-- An item the game never answers for while the window is open. The window
+-- looks again every fifth of a second, so the looks are counted by their timers.
+scene(nil)
+items[2592].loaded = false
+slash("")
+pass_time(4.9)
+check("an item the game has not answered for keeps the window looking again, just under five seconds on",
+  row(1) == ns.LOADING and row(2) == "" and #timers == 1)
+pass_time(0.4)
+check("once the five seconds are over the window lists it, no longer says any are loading, and looks no more",
+  row(1) == "|cffffd100Wool Would Be Great|r" and row(2):find("6x Wool Cloth (database)", 1, true) ~= nil
+    and row(3) == "" and #timers == 0 and #requested == 1 and quiet())
+items[2592].loaded = true
+fire("GET_ITEM_INFO_RECEIVED", 2592, true)
+pass_time(0.2)
+check("its data coming in after all is redrawn, with the game's name",
   row(2) == "    6x Wool Cloth: seen at 0g 3s 50c each, today" and #timers == 0 and quiet())
 
 -- A client that cannot be asked to load an item. It gives no answer, so the
