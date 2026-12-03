@@ -52,7 +52,8 @@ folder and restart the game.
   changes, when the game finishes loading an item, and when Auctionator takes
   in new prices. While the game is still loading a quest or an item, the
   window and `/qa list` say so in one line, and `/qa search` searches what is
-  known and says the list was not complete.
+  known and says the list was not complete. An open window looks again every
+  fifth of a second until nothing is loading.
 - The window's "Search auction house" button, or `/qa search`, looks those
   items up in Auctionator's Shopping tab. The auction house must be open.
   This is the way to see what is for sale now. When a search cannot run, a
@@ -74,8 +75,9 @@ folder and restart the game.
   text. Where names cannot decide and the two lists are the same length, they
   are matched by position.
 - A quest whose item objectives the game has not loaded yet is left out until
-  it has. One that still gives none after three looks is listed with no
-  counts. When the quest log lists a different number of item objectives from
+  it has. One that still gives none two seconds after it was first seen in the
+  log without them is listed with no counts. When the quest log lists a
+  different number of item objectives from
   QuestieDB, they are matched by name alone, and an item no objective names is
   listed with no count.
 - An objective the quest log marks finished is left out.
@@ -115,7 +117,7 @@ docker build -t quest-auctions-tests tests
 docker run --rm -v "<this folder>:/src:ro" quest-auctions-tests
 ```
 
-That runs `luacheck` and then 195 checks. Without Docker, from this folder:
+That runs `luacheck` and then 215 checks. Without Docker, from this folder:
 `luacheck . && lua5.1 tests/run.lua`.
 
 ## Libraries
