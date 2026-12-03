@@ -26,6 +26,7 @@ ns.LOADING = "Some quests or items are still loading and will appear shortly."
 -- quest's title, then one for each of its items. A note comes first while
 -- anything is still loading, since the list may then be short. An empty
 -- list is one note, and says nothing to buy only when nothing is loading.
+-- The second value is false while anything is still loading.
 function ns.Lines()
   local lines = {}
   local quests, whole = ns.Needs()
@@ -41,7 +42,7 @@ function ns.Lines()
   if #lines == 0 then
     table.insert(lines, { text = ns.NOTHING, note = true })
   end
-  return lines
+  return lines, whole
 end
 
 local function List()

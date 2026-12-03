@@ -13,6 +13,7 @@ local REFRESH_WAIT = 0.2 -- Seconds, for a run of quest log changes to end.
 local window, scroll, announce
 local rows, lines = {}, {}
 local outOfDate = false
+local RefreshSoon
 
 local function ShowRows()
   local offset = FauxScrollFrame_GetOffset(scroll)
@@ -37,11 +38,18 @@ end
 -- Fills the window in from the quest log as it stands now.
 local function Refresh()
   lines = {}
-  for _, line in ipairs(ns.Lines()) do
+  local found, whole = ns.Lines()
+  for _, line in ipairs(found) do
     table.insert(lines, Shown(line))
   end
   announce:SetText(ns.Option("announce") and "Announce: on" or "Announce: off")
   ShowRows()
+  if not whole then
+    -- The wait for a quest's rows ends by the clock, and the game may say
+    -- nothing when it does. One more look a little later lets the loading
+    -- line go by itself.
+    RefreshSoon()
+  end
 end
 
 local function Button(text, fromLeft, onClick)
@@ -117,7 +125,7 @@ end
 -- The quest log says it has changed many times in a moment. The list is
 -- marked out of date and drawn once, a little later, for all of them. A
 -- window that is closed needs nothing: opening it fills it in.
-local function RefreshSoon()
+function RefreshSoon()
   if outOfDate or not (window and window:IsShown()) then
     return
   end
@@ -134,8 +142,13 @@ ns.On("QUEST_LOG_UPDATE", RefreshSoon)
 ns.OnItemAnswered(RefreshSoon)
 
 -- Some clients cannot be asked to load an item, and so never answer. The
--- game says this each time any item's data has come in, on every client.
-ns.On("GET_ITEM_INFO_RECEIVED", RefreshSoon)
+-- game says this each time any item's data has come in, on every client and
+-- for every addon's items, so only an item this list waits for is acted on.
+ns.On("GET_ITEM_INFO_RECEIVED", function(itemID)
+  if ns.Awaited(itemID) then
+    RefreshSoon()
+  end
+end)
 
 -- A button on the minimap, made the way the other addons make theirs. Where
 -- it has been dragged to is kept with the addon's choices.

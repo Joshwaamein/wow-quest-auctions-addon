@@ -15,7 +15,8 @@ files["QuestAuctions"] = {
     C_Timer = { fields = { "After" } },
     Enum = { fields = { ItemBind = { fields = { "OnAcquire", "Quest" } } } },
     LibQuestieDB = { fields = { Item = { fields = { "Get" } }, Quest = { fields = { "Get" } } } },
-    "AuctionFrame", "AuctionHouseFrame", "CreateFrame", "geterrorhandler", "issecrettable", "issecretvalue",
+    "AuctionFrame", "AuctionHouseFrame", "CreateFrame", "GetTime", "geterrorhandler", "issecrettable",
+    "issecretvalue",
     "FauxScrollFrame_GetOffset", "FauxScrollFrame_OnVerticalScroll", "FauxScrollFrame_SetOffset",
     "FauxScrollFrame_Update", "LibStub", "UIParent", "UISpecialFrames",
   },
@@ -30,6 +31,7 @@ files["QuestAuctions"] = {
 files["tests"] = {
   globals = {
     "Auctionator", "AuctionFrame", "AuctionHouseFrame", "C_Item", "C_QuestLog", "C_Timer", "CreateFrame", "Enum",
+    "GetTime",
     "LibQuestieDB", "QuestAuctionsDB", "SlashCmdList", "geterrorhandler", "issecrettable", "issecretvalue", "print",
     "FauxScrollFrame_GetOffset", "FauxScrollFrame_OnVerticalScroll", "FauxScrollFrame_SetOffset",
     "FauxScrollFrame_Update", "LibStub", "QuestAuctions_OnAddonCompartmentClick", "SLASH_QUESTAUCTIONS1",

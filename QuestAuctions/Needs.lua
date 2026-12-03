@@ -56,44 +56,57 @@ local function InLog(questID)
   return false
 end
 
--- How many looks in a row found no rows for a quest the log holds.
-local emptyLooks = {}
--- Some quests never get rows. After this many such looks a quest is taken
--- to have none, so that it is not waited for without end.
-local EMPTY_LOOKS = 3
+-- When a quest the log holds was first seen without its rows, on the game's
+-- clock, in seconds.
+local firstUnfilled = {}
+-- Some quests never get their rows. This long after one was first seen
+-- without them it is taken as it is, so that it is not waited for without
+-- end. Time is counted and not looks, since looks can come many in a moment
+-- or none for minutes.
+local ROWS_WAIT = 2
 
--- Notes a look that found no rows, and says whether the quest is still
--- waited for. A quest the log does not hold yet has only just been
--- accepted, so looks at it do not count.
+-- Notes a look that found a quest without its rows, and says whether the
+-- quest is still waited for. A quest the log does not hold yet has only
+-- just been accepted, so its wait has not begun.
 local function WaitingForRows(questID, inLog)
   if not inLog then
-    emptyLooks[questID] = nil
+    firstUnfilled[questID] = nil
     return true
   end
-  emptyLooks[questID] = (emptyLooks[questID] or 0) + 1
-  return emptyLooks[questID] < EMPTY_LOOKS
+  local now = GetTime()
+  firstUnfilled[questID] = firstUnfilled[questID] or now
+  return now - firstUnfilled[questID] < ROWS_WAIT
 end
 
 -- A quest that has left the log is waited for afresh if it comes back.
 -- Given the quests the log holds now, by number.
 local function ForgetGone(held)
-  for questID in pairs(emptyLooks) do
+  for questID in pairs(firstUnfilled) do
     if not held[questID] then
-      emptyLooks[questID] = nil
+      firstUnfilled[questID] = nil
     end
   end
 end
 
--- The quest log's own item objectives, in its order. Nil when they cannot
--- be used, and then true while the log is still filling them in, false when
--- the game will not let them be read at all or the wait for them is over.
-local function Progress(questID, inLog)
-  local objectives = C_QuestLog.GetQuestObjectives(questID)
+-- A quest dropped and taken again can be back before anything looked at the
+-- log without it, so accepting one starts its wait afresh too. Some clients
+-- send the quest's place in the log before its number, so the number is the
+-- last one given.
+ns.On("QUEST_ACCEPTED", function(first, second)
+  local questID = second or first
+  if not Hidden(questID) and type(questID) == "number" then
+    firstUnfilled[questID] = nil
+  end
+end)
+
+-- The item rows among the rows the quest log gave for a quest, in its
+-- order. Nil when they cannot be used, and then true while the log is still
+-- filling them in, false when the game will not let them be read at all.
+local function ItemRows(objectives)
   if not Hidden(objectives) and (objectives == nil or (Readable(objectives) and #objectives == 0)) then
     -- A quest that asks for items has rows, so a log with none is not done.
-    return nil, WaitingForRows(questID, inLog)
+    return nil, true
   end
-  emptyLooks[questID] = nil
   if not Readable(objectives) then
     return nil, false
   end
@@ -120,6 +133,19 @@ local function Progress(questID, inLog)
   return rows
 end
 
+-- The quest log's own item objectives, in its order. Nil when they cannot
+-- be used, and then true while the log is still filling them in, false when
+-- the game will not let them be read at all or the wait for them is over.
+-- No rows and a row not yet filled in share the one wait.
+local function Progress(questID, inLog)
+  local rows, filling = ItemRows(C_QuestLog.GetQuestObjectives(questID))
+  if filling then
+    return nil, WaitingForRows(questID, inLog)
+  end
+  firstUnfilled[questID] = nil
+  return rows, false
+end
+
 -- An item that binds when picked up, or is a quest item, cannot be sold at
 -- the auction house. Nil while the game has not loaded the item.
 local function CannotBeSold(itemID)
@@ -141,20 +167,29 @@ local function Name(itemID)
     or ("item " .. itemID)
 end
 
--- True for an item the game has been asked to load and has not answered
--- for, false for one it said it cannot load, nil for any other.
+-- True for an item the list waits on the game for and has had no answer
+-- for, false for one the game said it cannot load, nil for any other.
 local askedToLoad = {}
 local answerListeners = {}
 
 -- Asks the game to load an item, once until it answers. Its answer is
--- ITEM_DATA_LOAD_RESULT. Some clients have no way to ask.
+-- ITEM_DATA_LOAD_RESULT. Some clients have no way to ask and never answer,
+-- and there the item stays noted as waited for.
 local function AskToLoad(itemID)
-  if askedToLoad[itemID] or not C_Item.RequestLoadItemDataByID then
+  if askedToLoad[itemID] then
     return
   end
   -- Noted first, because the game can answer before the call returns.
   askedToLoad[itemID] = true
-  C_Item.RequestLoadItemDataByID(itemID)
+  if C_Item.RequestLoadItemDataByID then
+    C_Item.RequestLoadItemDataByID(itemID)
+  end
+end
+
+-- True for an item whose data coming in can change the list: one waited
+-- for, or one the game said it cannot load and loads after all.
+function ns.Awaited(itemID)
+  return askedToLoad[itemID] ~= nil
 end
 
 -- Calls fn each time the game answers for an item asked for here.
@@ -264,8 +299,8 @@ end
 
 -- The items one quest still asks for that could be bought, and false while
 -- the quest log or the game's item data is not ready. Whether the quest log
--- holds the quest is given, since looks at one it does not hold yet do not
--- count towards the end of the wait for its rows.
+-- holds the quest is given, since the wait for its rows does not begin
+-- until it does.
 local function NeedsOf(questID, inLog)
   local ids = ItemsAskedFor(questID)
   if #ids == 0 then
