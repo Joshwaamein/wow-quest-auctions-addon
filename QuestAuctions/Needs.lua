@@ -69,8 +69,9 @@ local ROWS_WAIT = 2
 -- quest is still waited for. A quest the log does not hold yet has only
 -- just been accepted, so its wait has not begun. Once the wait is over the
 -- quest stays settled however long it goes unlooked at: rows that have not
--- come by then are not coming, and a look that does find rows forgets the
--- note.
+-- come by then are not coming. The note is forgotten by a look that finds
+-- every row with its kind, by the quest leaving the log, and by the quest
+-- being accepted again.
 local function WaitingForRows(questID, inLog)
   if not inLog then
     unfilled[questID] = nil
