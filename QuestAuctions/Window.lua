@@ -130,13 +130,12 @@ end
 
 ns.On("QUEST_LOG_UPDATE", RefreshSoon)
 
--- The game's answer for an item it was asked to load. It sends this for
--- every item anything loads, so only the ones asked for here are acted on.
-ns.On("ITEM_DATA_LOAD_RESULT", function(itemID, loaded)
-  if loaded and ns.AskedToLoad(itemID) then
-    RefreshSoon()
-  end
-end)
+-- The game's answer for an item the addon asked it to load changes the list.
+ns.OnItemAnswered(RefreshSoon)
+
+-- Some clients cannot be asked to load an item, and so never answer. The
+-- game says this each time any item's data has come in, on every client.
+ns.On("GET_ITEM_INFO_RECEIVED", RefreshSoon)
 
 -- A button on the minimap, made the way the other addons make theirs. Where
 -- it has been dragged to is kept with the addon's choices.

@@ -107,7 +107,7 @@ function FontString.SetWordWrap(_, wrap) assert(type(wrap) == "boolean", "SetWor
 -- name that is not one of its events, and so does this for any other name.
 local EVENTS = {
   ADDON_LOADED = true, PLAYER_LOGIN = true, QUEST_ACCEPTED = true, QUEST_LOG_UPDATE = true,
-  ITEM_DATA_LOAD_RESULT = true,
+  ITEM_DATA_LOAD_RESULT = true, GET_ITEM_INFO_RECEIVED = true,
 }
 -- The scripts each kind of frame can be given.
 local SCRIPTS = {
@@ -360,6 +360,8 @@ LibQuestieDB = {
 
 -- Items. The binding numbers are the client's. The real call returns
 -- thirteen values before the binding, and nothing for an item not loaded.
+-- The game sends GET_ITEM_INFO_RECEIVED when it has an item's data. The
+-- checks send it.
 Enum = { ItemBind = { None = 0, OnAcquire = 1, OnEquip = 2, OnUse = 3, Quest = 4 } }
 C_Item = {
   GetItemInfo = function(itemID)
@@ -665,10 +667,33 @@ check("the quest is then not ready, and the game is asked to load the item",
 call(ns.QuestNeeds, 101)
 check("the game is asked for an item only once", #requested == 1 and quiet())
 fire("ITEM_DATA_LOAD_RESULT", 2592, false)
+unloaded, unloadedReady = call(ns.QuestNeeds, 101)
+check("an item the game says it cannot load is listed under QuestieDB's name, and is no longer waited for",
+  unloaded ~= nil and #unloaded == 1 and unloaded[1].itemID == 2592 and unloaded[1].name == "Wool Cloth (database)"
+    and unloaded[1].wanted == 6 and unloadedReady == true)
+check("and it is not asked for again", #requested == 1 and quiet())
+scene(nil)
+items[900].loaded = false
+call(ns.QuestNeeds, 102)
+fire("ITEM_DATA_LOAD_RESULT", 900, false)
+unloaded, unloadedReady = call(ns.QuestNeeds, 102)
+check("it is listed without knowing whether it binds, by its number when nothing names it",
+  unloaded ~= nil and #unloaded == 1 and unloaded[1].itemID == 900 and unloaded[1].name == "item 900"
+    and unloadedReady == true)
+items[900].loaded = true
+unloaded, unloadedReady = call(ns.QuestNeeds, 102)
+check("if the game loads it after all, it is left out as one that cannot be sold",
+  unloaded ~= nil and #unloaded == 0 and unloadedReady == true and quiet())
+scene(nil)
+items[2592].loaded = false
 call(ns.QuestNeeds, 101)
-check("an item the game says it could not load is asked for again at the next look", #requested == 2)
+items[2592].loaded = true
+fire("ITEM_DATA_LOAD_RESULT", 2592, true)
+items[2592].loaded = false
 call(ns.QuestNeeds, 101)
-check("and then not again until the game answers", #requested == 2 and quiet())
+check("an item the game loaded and then forgot is asked for again", #requested == 2 and requested[2] == 2592)
+call(ns.QuestNeeds, 101)
+check("and then only once until the game answers", #requested == 2 and quiet())
 scene(nil)
 items[2592].loaded = false
 local realRequest = C_Item.RequestLoadItemDataByID
@@ -728,16 +753,29 @@ progress[101] = nil
 local early, earlyReady = call(ns.QuestNeeds, 101)
 check("a quest whose rows the quest log does not have yet is not listed, and is not ready",
   early ~= nil and #early == 0 and earlyReady == false and #(call(ns.Needs) or { 1 }) == 0 and quiet())
+scene(nil)
 progress[101] = {}
 early, earlyReady = call(ns.QuestNeeds, 101)
 check("nor is one the quest log gives no rows for", early ~= nil and #early == 0 and earlyReady == false and quiet())
 progress[101] = { { text = "Wool Cloth: 4/10", finished = false }, { text = "Linen Cloth: 5/5", finished = true } }
 early, earlyReady = call(ns.QuestNeeds, 101)
 check("nor one whose rows have no type yet", early ~= nil and #early == 0 and earlyReady == false and quiet())
-progress[101] = { { type = "item", numRequired = 10, numFulfilled = 4, finished = false }, { finished = true } }
+progress[101] = {
+  { type = "item", numRequired = 10, numFulfilled = 4, finished = false },
+  { text = "Linen Cloth: 5/5", finished = true },
+}
 early, earlyReady = call(ns.QuestNeeds, 101)
 check("nor one with a single row that has no type yet",
   early ~= nil and #early == 0 and earlyReady == false and quiet())
+progress[101][2].text = nil
+early, earlyReady = call(ns.QuestNeeds, 101)
+check("a row with no type and no text at all is passed over, and the quest is not waited for",
+  early ~= nil and #early == 2 and early[1].wanted == nil and early[2].wanted == nil and earlyReady == true
+    and quiet())
+progress[101][2].text = 0
+early, earlyReady = call(ns.QuestNeeds, 101)
+check("so is a row with no type whose text is not words",
+  early ~= nil and #early == 2 and earlyReady == true and quiet())
 progress[101] = {
   { type = "item", numRequired = 10, numFulfilled = 4, finished = false },
   { type = "item", numRequired = 5, numFulfilled = 5, finished = true },
@@ -765,6 +803,92 @@ progress[101][2].numRequired, progress[101][2].numFulfilled = 10, 12
 late = call(ns.QuestNeeds, 101)
 check("holding more than the quest asks for never gives a count below nothing",
   late ~= nil and #late == 1 and late[1].wanted == 0 and quiet())
+
+-- A quest the log never gives rows for. It is waited for on two looks and
+-- taken as it is on the third, so the list stops saying it is loading.
+do
+  local function look()
+    local found, complete = call(ns.Needs)
+    return found or {}, complete
+  end
+  scene(nil)
+  local rows = progress[101]
+  progress[101] = nil
+  local first, firstComplete = look()
+  progress[101] = {}
+  local second, secondComplete = look()
+  check("a quest in the log with no rows is left out and waited for on the first two looks",
+    #first == 0 and firstComplete == false and #second == 0 and secondComplete == false)
+  local third, thirdComplete = look()
+  check("on the third look in a row its items are listed with no count, and nothing is still loading",
+    #third == 1 and third[1].questID == 101 and #third[1].needs == 2 and third[1].needs[1].wanted == nil
+      and third[1].needs[2].wanted == nil and thirdComplete == true)
+  progress[101] = rows
+  local counted = look()
+  check("when its rows come after all they are used",
+    #counted == 1 and #counted[1].needs == 1 and counted[1].needs[1].wanted == 6)
+  progress[101] = nil
+  local after, afterComplete = look()
+  check("and a look that found rows starts the count again",
+    #after == 0 and afterComplete == false and quiet())
+
+  scene(nil)
+  progress[101] = nil
+  look()
+  look()
+  local entry = log[2]
+  log[2], log[5] = false, false
+  look()
+  log[2] = entry
+  local back, backComplete = look()
+  check("a quest that left the log and came back is waited for afresh",
+    #back == 0 and backComplete == false and quiet())
+
+  scene(nil)
+  progress[101] = nil
+  log[2], log[5] = false, false
+  local alone, aloneReady
+  for _ = 1, 4 do
+    alone, aloneReady = call(ns.QuestNeeds, 101)
+  end
+  check("a quest the log does not hold yet is waited for however often it is looked at",
+    alone ~= nil and #alone == 0 and aloneReady == false)
+  log[2] = entry
+  call(ns.QuestNeeds, 101)
+  alone, aloneReady = call(ns.QuestNeeds, 101)
+  check("once the log holds it, those looks have not counted and it is waited for on two more",
+    alone ~= nil and #alone == 0 and aloneReady == false)
+  alone, aloneReady = call(ns.QuestNeeds, 101)
+  check("and it is settled on the third",
+    alone ~= nil and #alone == 2 and alone[1].wanted == nil and aloneReady == true and quiet())
+
+  scene(nil)
+  progress[101] = nil
+  hide(log[2], "questID")
+  hide(log[5], "questID")
+  for _ = 1, 3 do
+    alone, aloneReady = call(ns.QuestNeeds, 101)
+  end
+  check("a quest whose log entry hides its number is not taken to be in the log",
+    alone ~= nil and #alone == 0 and aloneReady == false and quiet() and hidden_respected())
+end
+
+-- A name with nothing in it, from the game or from QuestieDB
+do
+  scene(nil)
+  items[2592].name = ""
+  check("an empty name from the game is passed over for the one QuestieDB has",
+    first_need().name == "Wool Cloth (database)")
+  items[2592].dbName = ""
+  check("and an empty one from QuestieDB for the item's number", first_need().name == "item 2592" and quiet())
+  progress[101] = {
+    { type = "item", text = "Copper Bar: 5/5", numRequired = 5, numFulfilled = 5, finished = true },
+  }
+  local unnamed = call(ns.QuestNeeds, 101) or {}
+  check("an item with no name is not given a row, though an empty name is found in every text",
+    #unnamed == 2 and unnamed[1].itemID == 2592 and unnamed[1].wanted == nil and unnamed[2].itemID == 2589
+      and quiet())
+end
 
 -- What QuestieDB can hold that is not an item objective
 scene(nil)
@@ -899,6 +1023,8 @@ scene(nil)
 check("with nothing loading the list says it is whole", select(2, call(ns.Needs)) == true)
 table.insert(log, { questID = 105, title = "More Wool" })
 asked[105] = { nil, nil, { { 2592, nil, 0 } } }
+-- A row still being filled in, which is waited for however often it is looked at.
+progress[105] = { { text = "Wool Cloth: 0/3", finished = false } }
 local known, whole = call(ns.Needs)
 check("a quest still loading is left out, and the list says it is not whole",
   known ~= nil and #known == 1 and known[1].questID == 101 and whole == false)
@@ -1046,6 +1172,7 @@ pass_time(0.5)
 check("an item the game had not loaded is announced once it has", #printed == 1 and #timers == 0)
 scene(nil)
 progress[101] = nil
+log[2], log[5] = false, false
 fire("QUEST_ACCEPTED", 101)
 pass_time(2.9)
 check("a quest with no rows is looked at every half second, five times in under three seconds",
@@ -1053,6 +1180,13 @@ check("a quest with no rows is looked at every half second, five times in under 
 pass_time(60)
 check("a quest that never gets its rows is looked at six times and then left",
   looked[101] == 6 and #timers == 0 and #printed == 0)
+scene(nil)
+progress[101] = nil
+fire("QUEST_ACCEPTED", 101)
+pass_time(60)
+check("a quest the log holds that gives no rows on three looks is announced with no count, and then left",
+  looked[101] == 3 and #printed == 1 and said("QuestAuctions: Wool Cloth: seen at 0g 3s 50c each, today")
+    and #timers == 0)
 scene(nil)
 items[2589].loaded, progress[101][3].finished = false, false
 fire("QUEST_ACCEPTED", 101)
@@ -1222,9 +1356,8 @@ check("an item the game has not loaded is not in the window, which says some are
   row(1) == ns.LOADING and row(2) == "")
 items[2592].loaded = true
 fire("ITEM_DATA_LOAD_RESULT", 55, true)
-check("another addon's item being loaded asks for no redraw", #timers == 0)
-fire("ITEM_DATA_LOAD_RESULT", 2592, false)
-check("an item the game could not load asks for no redraw", #timers == 0)
+fire("ITEM_DATA_LOAD_RESULT", 55, false)
+check("the game's answers for another addon's item ask for no redraw", #timers == 0)
 fire("ITEM_DATA_LOAD_RESULT", 2592, true)
 check("an item the addon asked for asks for a redraw a fifth of a second later",
   #timers == 1 and timers[1].delay == 0.2 and row(1) == ns.LOADING)
@@ -1232,6 +1365,8 @@ pass_time(0.2)
 check("when the game has loaded the item the window lists it, and no longer says any are loading",
   row(1) == "|cffffd100Wool Would Be Great|r" and row(2):find("6x Wool Cloth", 1, true) ~= nil and row(3) == ""
     and quiet())
+fire("ITEM_DATA_LOAD_RESULT", 2592, true)
+check("a later answer for an item no longer waited for asks for no redraw", #timers == 0)
 table.insert(log, { questID = 105, title = "More Wool" })
 asked[105] = { nil, nil, { { 2592, nil, 0 } } }
 fire("QUEST_LOG_UPDATE")
@@ -1239,6 +1374,51 @@ pass_time(0.2)
 check("while a quest is still loading the window says so above the quests it knows",
   row(1) == ns.LOADING and row(2) == "|cffffd100Wool Would Be Great|r"
     and row(3):find("6x Wool Cloth", 1, true) ~= nil and row(4) == "" and quiet())
+fire("QUEST_LOG_UPDATE")
+pass_time(0.2)
+fire("QUEST_LOG_UPDATE")
+pass_time(0.2)
+check("a quest that has given no rows on three redraws is listed with no count, and the loading line goes",
+  row(1) == "|cffffd100Wool Would Be Great|r" and row(3) == "|cffffd100More Wool|r"
+    and row(4) == "    Wool Cloth: seen at 0g 3s 50c each, today" and row(5) == "" and quiet())
+
+-- An item the game says it cannot load while the window is open
+scene(nil)
+items[2592].loaded = false
+slash("")
+fire("ITEM_DATA_LOAD_RESULT", 2592, false)
+check("the game saying it cannot load an item the addon asked for asks for a redraw",
+  #timers == 1 and timers[1].delay == 0.2 and row(1) == ns.LOADING)
+pass_time(0.2)
+check("the window then lists the item, no longer says any are loading, and asks for nothing more",
+  row(1) == "|cffffd100Wool Would Be Great|r" and row(2):find("6x Wool Cloth (database)", 1, true) ~= nil
+    and row(3) == "" and #timers == 0 and #requested == 1 and quiet())
+items[2592].loaded = true
+fire("ITEM_DATA_LOAD_RESULT", 2592, true)
+check("the game loading it after all asks for a redraw too", #timers == 1 and timers[1].delay == 0.2)
+pass_time(0.2)
+check("and the window then gives it the game's name",
+  row(2) == "    6x Wool Cloth: seen at 0g 3s 50c each, today" and #timers == 0 and quiet())
+
+-- A client that cannot be asked to load an item. It gives no answer, so the
+-- window goes by the game saying an item's data has come in.
+scene(nil)
+items[2592].loaded = false
+C_Item.RequestLoadItemDataByID = nil
+slash("")
+items[2592].loaded = true
+fire("GET_ITEM_INFO_RECEIVED", 2592, true)
+fire("GET_ITEM_INFO_RECEIVED", 2589, true)
+check("items' data coming in asks for one redraw, a fifth of a second later",
+  #timers == 1 and timers[1].delay == 0.2 and row(1) == ns.LOADING)
+pass_time(0.2)
+C_Item.RequestLoadItemDataByID = realRequest
+check("on a client that cannot be asked to load an item, the window lists it once its data has come in",
+  row(1) == "|cffffd100Wool Would Be Great|r" and row(2):find("6x Wool Cloth", 1, true) ~= nil and row(3) == ""
+    and #timers == 0 and #requested == 0 and quiet())
+slash("")
+fire("GET_ITEM_INFO_RECEIVED", 2592, true)
+check("a closed window asks for no redraw when an item's data comes in", #timers == 0 and quiet())
 
 -- The minimap button. The stand-ins keep what the addon hands the libraries.
 -- They are not the libraries.

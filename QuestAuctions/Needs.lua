@@ -33,20 +33,69 @@ local function ItemsAskedFor(questID)
   return ids
 end
 
+-- The number of the quest a quest log entry is for. Nil for a heading and
+-- for an entry that cannot be read.
+local function QuestOf(info)
+  if not Readable(info) or Hidden(info.isHeader) or info.isHeader then
+    return nil
+  end
+  local questID = info.questID
+  if Hidden(questID) or type(questID) ~= "number" then
+    return nil
+  end
+  return questID
+end
+
+-- True when the quest log holds the quest.
+local function InLog(questID)
+  for index = 1, C_QuestLog.GetNumQuestLogEntries() do
+    if QuestOf(C_QuestLog.GetInfo(index)) == questID then
+      return true
+    end
+  end
+  return false
+end
+
+-- How many looks in a row found no rows for a quest the log holds.
+local emptyLooks = {}
+-- Some quests never get rows. After this many such looks a quest is taken
+-- to have none, so that it is not waited for without end.
+local EMPTY_LOOKS = 3
+
+-- Notes a look that found no rows, and says whether the quest is still
+-- waited for. A quest the log does not hold yet has only just been
+-- accepted, so looks at it do not count.
+local function WaitingForRows(questID, inLog)
+  if not inLog then
+    emptyLooks[questID] = nil
+    return true
+  end
+  emptyLooks[questID] = (emptyLooks[questID] or 0) + 1
+  return emptyLooks[questID] < EMPTY_LOOKS
+end
+
+-- A quest that has left the log is waited for afresh if it comes back.
+-- Given the quests the log holds now, by number.
+local function ForgetGone(held)
+  for questID in pairs(emptyLooks) do
+    if not held[questID] then
+      emptyLooks[questID] = nil
+    end
+  end
+end
+
 -- The quest log's own item objectives, in its order. Nil when they cannot
 -- be used, and then true while the log is still filling them in, false when
--- the game will not let them be read at all.
-local function Progress(questID)
+-- the game will not let them be read at all or the wait for them is over.
+local function Progress(questID, inLog)
   local objectives = C_QuestLog.GetQuestObjectives(questID)
-  if Hidden(objectives) then
-    return nil, false
-  elseif objectives == nil then
-    return nil, true
-  elseif not Readable(objectives) then
-    return nil, false
-  elseif #objectives == 0 then
+  if not Hidden(objectives) and (objectives == nil or (Readable(objectives) and #objectives == 0)) then
     -- A quest that asks for items has rows, so a log with none is not done.
-    return nil, true
+    return nil, WaitingForRows(questID, inLog)
+  end
+  emptyLooks[questID] = nil
+  if not Readable(objectives) then
+    return nil, false
   end
   local rows = {}
   for _, objective in ipairs(objectives) do
@@ -55,10 +104,10 @@ local function Progress(questID)
     elseif objective.type == nil and Hidden(objective.text) then
       -- Hidden words stay hidden, so they cannot say the row is on its way.
       return nil, false
-    elseif objective.type == nil and objective.text ~= "" then
+    elseif objective.type == nil and type(objective.text) == "string" and objective.text ~= "" then
       -- A row with words but no type is still being filled in. Some quests
       -- keep a row with no words and no type for good, and that one is
-      -- passed over, as Questie does.
+      -- passed over, as Questie does. So is one with no text at all.
       return nil, true
     end
     if objective.type == "item" then
@@ -81,16 +130,24 @@ local function CannotBeSold(itemID)
   return bind == Enum.ItemBind.OnAcquire or bind == Enum.ItemBind.Quest
 end
 
+-- A name with nothing in it is no name. An empty one would be found in
+-- every row's text.
+local function NotEmpty(name)
+  return name ~= "" and name or nil
+end
+
 local function Name(itemID)
-  return C_Item.GetItemNameByID(itemID) or LibQuestieDB.Item.Get(itemID, "name") or ("item " .. itemID)
+  return NotEmpty(C_Item.GetItemNameByID(itemID)) or NotEmpty(LibQuestieDB.Item.Get(itemID, "name"))
+    or ("item " .. itemID)
 end
 
 -- True for an item the game has been asked to load and has not answered
--- for, false for one it said it could not load, nil for one never asked for.
+-- for, false for one it said it cannot load, nil for any other.
 local askedToLoad = {}
+local answerListeners = {}
 
--- Asks the game to load an item, once for each answer it gives. Its answer
--- is ITEM_DATA_LOAD_RESULT. Some clients have no way to ask.
+-- Asks the game to load an item, once until it answers. Its answer is
+-- ITEM_DATA_LOAD_RESULT. Some clients have no way to ask.
 local function AskToLoad(itemID)
   if askedToLoad[itemID] or not C_Item.RequestLoadItemDataByID then
     return
@@ -100,16 +157,26 @@ local function AskToLoad(itemID)
   C_Item.RequestLoadItemDataByID(itemID)
 end
 
--- True for an item the game was asked to load, so its answer matters here.
-function ns.AskedToLoad(itemID)
-  return askedToLoad[itemID] ~= nil
+-- Calls fn each time the game answers for an item asked for here.
+function ns.OnItemAnswered(fn)
+  table.insert(answerListeners, fn)
 end
 
--- An item the game could not load is asked for again at the next look. It
--- stays one of the addon's own, so a later answer for it still matters.
+-- The game sends this for every item anything loads, so only the ones asked
+-- for here are acted on. An item it loaded can be asked for again, should
+-- the game forget it. One it cannot load is no longer waited for, and stays
+-- noted so that a later answer for it still matters.
 ns.On("ITEM_DATA_LOAD_RESULT", function(itemID, loaded)
-  if not loaded and askedToLoad[itemID] then
+  if askedToLoad[itemID] == nil then
+    return
+  end
+  if loaded then
+    askedToLoad[itemID] = nil
+  else
     askedToLoad[itemID] = false
+  end
+  for _, fn in ipairs(answerListeners) do
+    ns.Guarded(fn)
   end
 end)
 
@@ -195,17 +262,16 @@ local function Need(questID, itemID, row)
   return { questID = questID, itemID = itemID, name = Name(itemID), wanted = wanted, price = price, days = days }
 end
 
--- The items one quest still asks for that could be bought. Each has the
--- item's number and name, how many are still needed when the quest log says,
--- and the price and age Auctionator has for it, if any. The second value is
--- false while the quest log or the game's item data is not ready, and the
--- list may then be short of items it will hold later.
-function ns.QuestNeeds(questID)
+-- The items one quest still asks for that could be bought, and false while
+-- the quest log or the game's item data is not ready. Whether the quest log
+-- holds the quest is given, since looks at one it does not hold yet do not
+-- count towards the end of the wait for its rows.
+local function NeedsOf(questID, inLog)
   local ids = ItemsAskedFor(questID)
   if #ids == 0 then
     return {}, true
   end
-  local progress, loading = Progress(questID)
+  local progress, loading = Progress(questID, inLog)
   -- Until its rows are there nothing says which items are finished, so a
   -- quest still loading is left out. The quest log says when it has changed.
   if loading then
@@ -217,16 +283,27 @@ function ns.QuestNeeds(questID)
     local row = rowOf[index]
     if not (row and row.finished == true) then
       local cannotBeSold = CannotBeSold(itemID)
-      if cannotBeSold == nil then
+      if cannotBeSold == nil and askedToLoad[itemID] ~= false then
         -- Not loaded, so it may be one that cannot be sold. Left out for now.
         ready = false
         AskToLoad(itemID)
       elseif not cannotBeSold then
+        -- An item the game says it cannot load is listed as well, since
+        -- nothing will ever say whether it binds.
         table.insert(needs, Need(questID, itemID, row))
       end
     end
   end
   return needs, ready
+end
+
+-- The items one quest still asks for that could be bought. Each has the
+-- item's number and name, how many are still needed when the quest log says,
+-- and the price and age Auctionator has for it, if any. The second value is
+-- false while the quest log or the game's item data is not ready, and the
+-- list may then be short of items it will hold later.
+function ns.QuestNeeds(questID)
+  return NeedsOf(questID, InLog(questID))
 end
 
 -- Every quest in the log that still asks for an item that could be bought,
@@ -237,16 +314,17 @@ function ns.Needs()
   local quests, seen, whole = {}, {}, true
   for index = 1, C_QuestLog.GetNumQuestLogEntries() do
     local info = C_QuestLog.GetInfo(index)
-    if Readable(info) and not Hidden(info.isHeader) and not info.isHeader and not Hidden(info.questID)
-      and type(info.questID) == "number" and not seen[info.questID] then
-      seen[info.questID] = true
-      local needs, ready = ns.QuestNeeds(info.questID)
+    local questID = QuestOf(info)
+    if questID and not seen[questID] then
+      seen[questID] = true
+      local needs, ready = NeedsOf(questID, true)
       whole = whole and ready
       if #needs > 0 then
-        local title = not Hidden(info.title) and info.title or ("quest " .. info.questID)
-        table.insert(quests, { questID = info.questID, title = title, needs = needs })
+        local title = not Hidden(info.title) and info.title or ("quest " .. questID)
+        table.insert(quests, { questID = questID, title = title, needs = needs })
       end
     end
   end
+  ForgetGone(seen)
   return quests, whole
 end
